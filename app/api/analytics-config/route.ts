@@ -9,6 +9,8 @@ export async function GET() {
     process.env.GA_MEASUREMENT_ID,
     process.env.GA4_MEASUREMENT_ID,
     process.env.G4_MEASUREMENT_ID,
+    process.env.GOOGLE_ANALYTICS_ID,
+    process.env.MEASUREMENT_ID,
     process.env.G4,
   ];
 

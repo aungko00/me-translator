@@ -2,7 +2,7 @@
 
 import React, { useState, useRef, useEffect, useCallback } from 'react'
 import { createPortal } from 'react-dom'
-import { Send, Languages, Trash2, Copy, Check, CheckCircle2, Info, Settings, X, Moon, Zap, Volume2, VolumeX, ChevronDown, Keyboard, Mic, MicOff, PlusCircle, AlertTriangle, Menu, MessageSquare, Eye, ClipboardPaste, Shield, Sparkles, User, Lock, Cpu, ExternalLink, Star, Search, History, ArrowLeftRight, RefreshCw, Download, Smartphone, WifiOff, MessageCircle, Globe, Pencil, Layers } from 'lucide-react'
+import { Send, Languages, Trash2, Copy, Check, CheckCircle2, Info, Settings, X, Moon, Zap, Volume2, VolumeX, ChevronDown, Keyboard, Mic, MicOff, PlusCircle, AlertTriangle, Menu, MessageSquare, Eye, ClipboardPaste, Shield, Sparkles, User, Lock, Cpu, ExternalLink, Star, Search, History, ArrowLeftRight, RefreshCw, Download, Smartphone, WifiOff, MessageCircle, Globe, Pencil, Layers, AudioLines } from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
 import ReactMarkdown from 'react-markdown'
 import { clsx, type ClassValue } from 'clsx'
@@ -27,6 +27,11 @@ import {
 } from '@/lib/app-update'
 import { RELEASE_HISTORY } from '@/lib/app-config'
 import FloatingTranslatorWindow, { type FloatingWindowMode, getThemeOverlayPalette } from '@/components/FloatingTranslatorWindow'
+import GeminiLiveStudio, {
+  type GeminiLiveEntry,
+  type GeminiLiveWindowState,
+} from '@/components/GeminiLiveStudio'
+import { APP_LANGUAGE_OPTIONS, getAppLanguageOption } from '@/lib/languages'
 import { trackTranslationCompleted } from '@/lib/analytics'
 
 function cn(...inputs: ClassValue[]) {
@@ -50,7 +55,7 @@ interface Message {
 type Theme = 'default' | 'cyberpunk' | 'soft-minimal' | 'light' | 'dark' | 'midnight' | 'glass-modern' | 'brutalist'
 type FontStyle = 'sans' | 'mono' | 'display' | 'roboto' | 'open-sans' | 'lato' | 'montserrat' | 'playfair' | 'merriweather' | 'ubuntu' | 'poppins'
 type MyanmarFontStyle = 'serif-elegant' | 'headline-gothic' | 'square-modern' | 'ultra-light' | 'padauk-bold' | 'novel-serif' | 'sans-clean'
-type AppLang = 'en' | 'my'
+type AppLang = string
 type AnimationType = 'typing' | 'typewriter' | 'fade' | 'slide' | 'zoom' | 'bounce' | 'flip' | 'rotate' | 'blur' | 'glitch' | 'elastic'
 type SoundType = 'Off' | 'Typing_1' | 'Typing_2' | 'Soft_Click' | 'Bubble_Pop' | 'Crystal_Chime'
 
@@ -680,6 +685,9 @@ const TRANSLATIONS = {
     whatsNewHistoryTitle: "What's New & Version History",
     currentBadge: 'Current',
     latestBadge: 'New Release',
+    gemini4LiveBtn: 'Gemini 4 Live',
+    gemini4LiveSub: 'Real-time Gemini 4 voice & vision assistant with saved memory',
+    liveSessionPrefix: 'Gemini 4 Live',
   },
   my: {
     appTitle: 'ME ဘာသာပြန်စနစ်',
@@ -855,7 +863,189 @@ const TRANSLATIONS = {
     whatsNewHistoryTitle: 'ဗားရှင်းအလိုက် အသစ်ပါဝင်ချက်များ',
     currentBadge: 'လက်ရှိဗားရှင်း',
     latestBadge: 'ဗားရှင်းအသစ်',
+    gemini4LiveBtn: 'Gemini 4 Live',
+    gemini4LiveSub: 'Gemini 4 Live တိုက်ရိုက်အသံ၊ ကင်မရာနှင့် မှတ်တမ်းသိမ်းစနစ်',
+    liveSessionPrefix: 'Gemini 4 Live',
   }
+}
+
+const APP_LANGUAGE_UI_OVERRIDES: Record<string, Partial<typeof TRANSLATIONS.en>> = {
+  th: {
+    newChat: 'แชทใหม่',
+    settings: 'การตั้งค่า',
+    appLanguage: 'ภาษาของแอป',
+    appLangDesc: 'เลือกภาษาสำหรับหน้าจอแอป',
+    themeOption: 'ธีมแอป',
+    saveAppearance: 'บันทึกลักษณะและฟอนต์',
+    close: 'ปิด',
+    readyHeading: 'ฉันจะช่วยแปลภาษาอะไรให้คุณดี?',
+    inputPlaceholder: 'พิมพ์ข้อความที่ต้องการแปล...',
+    gemini4LiveSub: 'ผู้ช่วยเสียงและกล้อง Gemini 4 Live พร้อมความจำต่อเนื่อง',
+  },
+  ja: {
+    newChat: '新しいチャット',
+    settings: '設定',
+    appLanguage: 'アプリの言語',
+    appLangDesc: '画面の表示言語を選択',
+    themeOption: 'テーマ',
+    saveAppearance: '外観とフォントを保存',
+    close: '閉じる',
+    readyHeading: '翻訳のお手伝いをしましょうか？',
+    inputPlaceholder: '翻訳するテキストを入力...',
+    gemini4LiveSub: '音声・カメラ・継続記憶対応 Gemini 4 Live',
+  },
+  ko: {
+    newChat: '새 채팅',
+    settings: '설정',
+    appLanguage: '앱 언어',
+    appLangDesc: '인터페이스 표시 언어 선택',
+    themeOption: '테마 옵션',
+    saveAppearance: '테마 및 글꼴 저장',
+    close: '닫기',
+    readyHeading: '어떤 번역을 도와드릴까요?',
+    inputPlaceholder: '번역할 내용을 입력하세요...',
+    gemini4LiveSub: '실시간 음성·비전·메모리 지원 Gemini 4 Live',
+  },
+  zh: {
+    newChat: '新对话',
+    settings: '设置',
+    appLanguage: '应用语言',
+    appLangDesc: '选择界面显示语言',
+    themeOption: '主题样式',
+    saveAppearance: '保存外观和字体',
+    close: '关闭',
+    readyHeading: '我可以帮您翻译什么？',
+    inputPlaceholder: '输入要翻译的文本...',
+    gemini4LiveSub: '支持实时语音、视觉与记忆的 Gemini 4 Live',
+  },
+  vi: {
+    newChat: 'Đoạn chat mới',
+    settings: 'Cài đặt',
+    appLanguage: 'Ngôn ngữ ứng dụng',
+    appLangDesc: 'Chọn ngôn ngữ hiển thị giao diện',
+    themeOption: 'Giao diện (Theme)',
+    saveAppearance: 'Lưu giao diện & phông chữ',
+    close: 'Đóng',
+    readyHeading: 'Tôi có thể giúp bạn dịch gì hôm nay?',
+    inputPlaceholder: 'Nhập văn bản cần dịch...',
+  },
+  ms: {
+    newChat: 'Sembang Baharu',
+    settings: 'Tetapan',
+    appLanguage: 'Bahasa Aplikasi',
+    appLangDesc: 'Pilih bahasa paparan antara muka',
+    themeOption: 'Pilihan Tema',
+    saveAppearance: 'Simpan Paparan & Fon',
+    close: 'Tutup',
+    readyHeading: 'Bagaimana saya boleh bantu terjemah?',
+  },
+  id: {
+    newChat: 'Obrolan Baru',
+    settings: 'Pengaturan',
+    appLanguage: 'Bahasa Aplikasi',
+    appLangDesc: 'Pilih bahasa tampilan aplikasi',
+    themeOption: 'Pilihan Tema',
+    saveAppearance: 'Simpan Tampilan & Font',
+    close: 'Tutup',
+    readyHeading: 'Bagaimana saya bisa membantu menerjemahkan?',
+  },
+  hi: {
+    newChat: 'नई चैट',
+    settings: 'सेटिंग्स',
+    appLanguage: 'ऐप भाषा',
+    appLangDesc: 'इंटरफ़ेस प्रदर्शन भाषा चुनें',
+    themeOption: 'थीम विकल्प',
+    saveAppearance: 'थीम और फ़ॉन्ट सहेजें',
+    close: 'बंद करें',
+    readyHeading: 'मैं अनुवाद में आपकी क्या मदद करूँ?',
+  },
+  fr: {
+    newChat: 'Nouvelle discussion',
+    settings: 'Paramètres',
+    appLanguage: 'Langue de l’app',
+    appLangDesc: 'Langue d’affichage de l’interface',
+    themeOption: 'Thème',
+    saveAppearance: 'Enregistrer l’apparence',
+    close: 'Fermer',
+    readyHeading: 'Comment puis-je vous aider à traduire ?',
+  },
+  de: {
+    newChat: 'Neuer Chat',
+    settings: 'Einstellungen',
+    appLanguage: 'App-Sprache',
+    appLangDesc: 'Anzeigesprache der Oberfläche',
+    themeOption: 'Design-Thema',
+    saveAppearance: 'Darstellung speichern',
+    close: 'Schließen',
+    readyHeading: 'Wie kann ich beim Übersetzen helfen?',
+  },
+  es: {
+    newChat: 'Nuevo chat',
+    settings: 'Ajustes',
+    appLanguage: 'Idioma de la app',
+    appLangDesc: 'Idioma de visualización de la interfaz',
+    themeOption: 'Tema visual',
+    saveAppearance: 'Guardar apariencia y fuentes',
+    close: 'Cerrar',
+    readyHeading: '¿Cómo puedo ayudarte a traducir?',
+  },
+  pt: {
+    newChat: 'Novo chat',
+    settings: 'Configurações',
+    appLanguage: 'Idioma do app',
+    appLangDesc: 'Idioma de exibição da interface',
+    themeOption: 'Tema visual',
+    saveAppearance: 'Salvar aparência e fontes',
+    close: 'Fechar',
+    readyHeading: 'Como posso ajudar a traduzir?',
+  },
+  ru: {
+    newChat: 'Новый чат',
+    settings: 'Настройки',
+    appLanguage: 'Язык приложения',
+    appLangDesc: 'Язык интерфейса приложения',
+    themeOption: 'Тема оформления',
+    saveAppearance: 'Сохранить оформление',
+    close: 'Закрыть',
+    readyHeading: 'Чем помочь с переводом?',
+  },
+  ar: {
+    newChat: 'محادثة جديدة',
+    settings: 'الإعدادات',
+    appLanguage: 'لغة التطبيق',
+    appLangDesc: 'اختر لغة عرض الواجهة',
+    themeOption: 'السمة',
+    saveAppearance: 'حفظ المظهر والخطوط',
+    close: 'إغلاق',
+    readyHeading: 'كيف يمكنني مساعدتك في الترجمة؟',
+  },
+  it: {
+    newChat: 'Nuova chat',
+    settings: 'Impostazioni',
+    appLanguage: 'Lingua app',
+    appLangDesc: 'Lingua di visualizzazione dell’interfaccia',
+    themeOption: 'Tema',
+    saveAppearance: 'Salva aspetto e caratteri',
+    close: 'Chiudi',
+    readyHeading: 'Come posso aiutarti a tradurre?',
+  },
+  tr: {
+    newChat: 'Yeni Sohbet',
+    settings: 'Ayarlar',
+    appLanguage: 'Uygulama Dili',
+    appLangDesc: 'Arayüz görüntüleme dilini seçin',
+    themeOption: 'Tema Seçeneği',
+    saveAppearance: 'Görünüm ve Yazı Tipini Kaydet',
+    close: 'Kapat',
+    readyHeading: 'Çeviride nasıl yardımcı olabilirim?',
+  },
+}
+
+function getUiTranslations(code: string): typeof TRANSLATIONS.en {
+  if (code === 'my') return TRANSLATIONS.my
+  if (code === 'en') return TRANSLATIONS.en
+  const overrides = APP_LANGUAGE_UI_OVERRIDES[code]
+  return overrides ? { ...TRANSLATIONS.en, ...overrides } : TRANSLATIONS.en
 }
 
 const Translator = () => {
@@ -894,7 +1084,7 @@ const Translator = () => {
   const [geminiApiKey, setGeminiApiKey] = useState('')
   const [groqApiKey, setGroqApiKey] = useState('')
 
-  const t = TRANSLATIONS[appLang]
+  const t = getUiTranslations(appLang)
 
   const updateStaged = (key: string, value: any) => {
     setStagedSettings(prev => ({ ...prev, [key]: value }))
@@ -1007,7 +1197,7 @@ const Translator = () => {
     geminiKeyCleared: false,
     groqKeyCleared: false,
   })
-  const tSettings = TRANSLATIONS[stagedSettings.appLang]
+  const tSettings = getUiTranslations(stagedSettings.appLang)
   const [isReplacingGeminiKey, setIsReplacingGeminiKey] = useState(false)
   const [isReplacingGroqKey, setIsReplacingGroqKey] = useState(false)
   const [pasteError, setPasteError] = useState(false)
@@ -1015,7 +1205,8 @@ const Translator = () => {
   
   const [activeSettingsTab, setActiveSettingsTab] = useState<'appearance' | 'audio' | 'api' | 'permissions' | 'updates' | 'about'>('appearance')
   const [copiedDevContact, setCopiedDevContact] = useState<string | null>(null)
-  const [activeDropdown, setActiveDropdown] = useState<'animation' | 'sound' | 'theme' | 'font' | 'mm-font' | 'model' | null>(null)
+  const [activeDropdown, setActiveDropdown] = useState<'app-lang' | 'animation' | 'sound' | 'theme' | 'font' | 'mm-font' | 'model' | null>(null)
+  const [appLangSearch, setAppLangSearch] = useState('')
   const dropdownTriggerRef = useRef<HTMLButtonElement | null>(null)
   const [dropdownCoords, setDropdownCoords] = useState<{
     top: number
@@ -1061,12 +1252,15 @@ const Translator = () => {
   }, [])
 
   const toggleSettingsDropdown = (
-    id: 'animation' | 'theme' | 'font' | 'mm-font' | 'model',
+    id: 'app-lang' | 'animation' | 'theme' | 'font' | 'mm-font' | 'model',
     e: React.MouseEvent<HTMLButtonElement>
   ) => {
     if (activeDropdown === id) {
       setActiveDropdown(null)
       return
+    }
+    if (id === 'app-lang') {
+      setAppLangSearch('')
     }
     dropdownTriggerRef.current = e.currentTarget
     computeDropdownCoords()
@@ -1139,6 +1333,7 @@ const Translator = () => {
   const [updateStatusMsg, setUpdateStatusMsg] = useState<string | null>(null)
   const [showIosInstallGuide, setShowIosInstallGuide] = useState(false)
   const [floatingMode, setFloatingMode] = useState<FloatingWindowMode>('closed')
+  const [geminiLiveState, setGeminiLiveState] = useState<GeminiLiveWindowState>('closed')
   const [cachedReleaseNotes, setCachedReleaseNotes] = useState<CachedReleaseNote[]>([])
   const [expandedVersion, setExpandedVersion] = useState<string>(normalizeVersion(APP_VERSION))
 
@@ -1174,7 +1369,7 @@ const Translator = () => {
           groqApiKey,
           sourceLang,
           targetLang,
-          appLang,
+          appLang: appLang === 'my' ? 'my' : 'en',
           autoFloatOnLeave: autoFloatOverride ?? autoFloatOnLeave,
           ...pal,
         })
@@ -1227,6 +1422,7 @@ const Translator = () => {
 
   const openMainChatPage = useCallback(() => {
     setFloatingMode('closed')
+    setGeminiLiveState('closed')
     setIsSettingsOpen(false)
     setIsSidebarOpen(false)
     setRenamingSessionId(null)
@@ -1238,6 +1434,65 @@ const Translator = () => {
     setShowIosInstallGuide(false)
     setIsUpdateDialogOpen(false)
   }, [])
+
+  const openGeminiLive = useCallback(() => {
+    setGeminiLiveState('open')
+  }, [])
+
+  const handleSaveGeminiLiveEntries = useCallback(
+    (entries: GeminiLiveEntry[]) => {
+      if (entries.length === 0) return
+      const now = Date.now()
+      const newMessages: Message[] = []
+      entries.forEach((entry, idx) => {
+        if (entry.inputText) {
+          newMessages.push({
+            id: `g4l-u-${now}-${idx}`,
+            role: 'user',
+            content: entry.inputText,
+            timestamp: entry.timestamp,
+            sourceLang: entry.spokenLanguage || sourceLang,
+            targetLang: entry.spokenLanguage || targetLang,
+          })
+        }
+        if (entry.outputText) {
+          newMessages.push({
+            id: `g4l-a-${now}-${idx}`,
+            role: 'assistant',
+            content: entry.outputText,
+            timestamp: entry.timestamp,
+            sourceLang: entry.spokenLanguage || sourceLang,
+            targetLang: entry.spokenLanguage || targetLang,
+            provider: 'gemini',
+            model: 'gemini-4-live',
+          })
+        }
+      })
+
+      if (newMessages.length === 0) return
+      const seedText = entries[0].inputText || entries[0].outputText || 'Session'
+      const firstSnippet = seedText.slice(0, 26)
+      const suffix = seedText.length > 26 ? '...' : ''
+      const newSessionId = `session-${now}`
+      const liveSession: ChatSession = {
+        id: newSessionId,
+        title: `${t.liveSessionPrefix}: ${firstSnippet}${suffix}`,
+        messages: newMessages,
+        timestamp: new Date(),
+        isFavorite: false,
+      }
+
+      setCompletedMessages((prev) => {
+        const next = new Set(prev)
+        newMessages.forEach((m) => next.add(m.id))
+        return next
+      })
+      setSessions((prev) => [liveSession, ...prev])
+      setActiveSessionId(newSessionId)
+      setGeminiLiveState('closed')
+    },
+    [sourceLang, targetLang, t.liveSessionPrefix]
+  )
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -1567,7 +1822,7 @@ const Translator = () => {
     }
 
     const savedAppLang = localStorage.getItem('me_translator_app_language')
-    if (savedAppLang === 'en' || savedAppLang === 'my') {
+    if (savedAppLang && APP_LANGUAGE_OPTIONS.some((opt) => opt.code === savedAppLang)) {
       setAppLang(savedAppLang)
     }
 
@@ -2594,7 +2849,7 @@ const Translator = () => {
           theme={theme}
           themeConfig={currentTheme}
           themeHover={themeHover}
-          appLang={appLang}
+          appLang={appLang === 'my' ? 'my' : 'en'}
           languages={CHAT_LANGUAGES}
           targetLanguages={TARGET_CHAT_LANGUAGES}
           defaultSourceLang={sourceLang}
@@ -2622,6 +2877,45 @@ const Translator = () => {
           onRequestOverlayPermission={handleRequestOverlayPermission}
           onOpenTrigger={handleOpenQuickTranslator}
         />
+
+        {/* Top-Left Gemini 4 Live Launcher */}
+        <div
+          className={cn(
+            "absolute top-3 left-3 sm:top-4 sm:left-5 z-20 flex items-center p-1 border transition-all",
+            !isBrutal ? "rounded-2xl" : "rounded-none",
+            isCyber
+              ? "bg-black/90 border-[#00f2ff]/60 shadow-[0_0_18px_rgba(0,242,255,0.28)] backdrop-blur-md"
+              : isBrutal
+                ? "bg-white border-2 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]"
+                : isGlass
+                  ? "bg-white/15 border-white/30 shadow-[0_8px_28px_rgba(31,38,135,0.4)] backdrop-blur-xl"
+                  : currentTheme.isDark
+                    ? "bg-[#1a1c1e]/95 border-white/15 shadow-lg backdrop-blur-md"
+                    : "bg-white/95 border-gray-200 shadow-lg backdrop-blur-md"
+          )}
+        >
+          <button
+            type="button"
+            onClick={openGeminiLive}
+            title={t.gemini4LiveSub}
+            aria-label={t.gemini4LiveBtn}
+            className={cn(
+              "min-h-[44px] px-3 sm:px-3.5 py-1.5 flex items-center gap-2 text-xs font-bold whitespace-nowrap shrink-0 transition-all duration-200",
+              !isBrutal && "rounded-xl",
+              themeHover.icon,
+              geminiLiveState !== 'closed'
+                ? cn(currentTheme.accent, currentTheme.accentText)
+                : isCyber
+                  ? "text-[#00f2ff] hover:bg-[#00f2ff]/10"
+                  : currentTheme.isDark
+                    ? "text-white hover:bg-white/10"
+                    : "text-gray-900 hover:bg-black/5"
+            )}
+          >
+            <AudioLines className="w-4 h-4 shrink-0" />
+            <span>{t.gemini4LiveBtn}</span>
+          </button>
+        </div>
 
         <main
           ref={chatScrollRef}
@@ -3052,6 +3346,28 @@ const Translator = () => {
                 >
                   <PlusCircle className="w-5 h-5" />
                   <span>{t.newChat}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsSidebarOpen(false)
+                    openGeminiLive()
+                  }}
+                  className={cn(
+                    "w-full flex items-center justify-center gap-2 py-2.5 px-3 min-h-[44px] rounded-xl border text-xs font-bold tracking-wide whitespace-nowrap transition-all duration-200",
+                    themeHover.surface,
+                    isCyber
+                      ? "bg-black border-[#00f2ff]/60 text-[#00f2ff] hover:bg-[#00f2ff]/10"
+                      : isBrutal
+                        ? "bg-white border-2 border-black text-black rounded-none shadow-[3px_3px_0px_0px_rgba(0,0,0,1)]"
+                        : currentTheme.isDark
+                          ? "bg-white/5 border-white/15 text-white hover:bg-white/10"
+                          : "bg-white border-gray-200 text-gray-800 hover:bg-gray-50"
+                  )}
+                >
+                  <AudioLines className={cn("w-4 h-4 shrink-0", currentTheme.icon)} />
+                  <span>{t.gemini4LiveBtn}</span>
                 </button>
 
                 {/* Search History / Favorites */}
@@ -3563,64 +3879,35 @@ const Translator = () => {
                         </label>
                         <span className="text-[10px] opacity-60 font-medium truncate">{tSettings.appLangDesc}</span>
                       </div>
-                      <div className={cn(
-                        "grid grid-cols-2 gap-2 p-1.5 rounded-xl border transition-all",
-                        isCyber 
-                          ? "bg-black border-[#00f2ff]/30" 
-                          : currentTheme.isDark 
-                            ? "bg-white/5 border-white/10" 
-                            : "bg-stone-100 border-stone-200"
-                      )}>
-                        <button
-                          type="button"
-                          onClick={() => updateStaged('appLang', 'my')}
-                          className={cn(
-                            "flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-bold transition-all duration-200",
-                            themeHover.surface,
-                            stagedSettings.appLang === 'my'
-                              ? isCyber 
-                                ? "bg-[#00f2ff] text-black shadow-[0_0_12px_#00f2ff]" 
-                                : theme === 'dark'
-                                  ? "bg-white text-black shadow-md"
-                                  : currentTheme.isDark 
-                                    ? "bg-emerald-600 text-white shadow-md" 
-                                    : cn(currentTheme.accent, currentTheme.accentText, "shadow-sm")
-                              : isCyber 
-                                ? "text-[#00f2ff]/60 hover:text-[#00f2ff]" 
-                                : currentTheme.isDark 
-                                  ? "text-gray-400 hover:text-white hover:bg-white/5" 
-                                  : "text-stone-600 hover:text-stone-900 hover:bg-black/5"
-                          )}
-                        >
-                          <span className="text-sm">🇲🇲</span>
-                          <span>မြန်မာစာ</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => updateStaged('appLang', 'en')}
-                          className={cn(
-                            "flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-bold transition-all duration-200",
-                            themeHover.surface,
-                            stagedSettings.appLang === 'en'
-                              ? isCyber 
-                                ? "bg-[#00f2ff] text-black shadow-[0_0_12px_#00f2ff]" 
-                                : theme === 'dark'
-                                  ? "bg-white text-black shadow-md"
-                                  : currentTheme.isDark 
-                                    ? "bg-emerald-600 text-white shadow-md" 
-                                    : cn(currentTheme.accent, currentTheme.accentText, "shadow-sm")
-                              : isCyber 
-                                ? "text-[#00f2ff]/60 hover:text-[#00f2ff]" 
-                                : currentTheme.isDark 
-                                  ? "text-gray-400 hover:text-white hover:bg-white/5" 
-                                  : "text-stone-600 hover:text-stone-900 hover:bg-black/5"
-                          )}
-                        >
-                          <span className="text-sm">🇬🇧</span>
-                          <span>English</span>
-                        </button>
-                      </div>
+                      {(() => {
+                        const selectedLangOpt = getAppLanguageOption(stagedSettings.appLang)
+                        return (
+                          <button
+                            type="button"
+                            onClick={(e) => toggleSettingsDropdown('app-lang', e)}
+                            className={cn(
+                              "w-full min-h-[44px] flex items-center justify-between px-3 sm:px-4 py-2.5 border transition-all duration-200",
+                              !isBrutal && "rounded-xl",
+                              themeHover.surface,
+                              isCyber
+                                ? "bg-black border-[#00f2ff] text-[#00f2ff] shadow-[inset_0_0_10px_rgba(0,242,255,0.1)]"
+                                : isBrutal
+                                  ? "bg-white border-2 border-black text-black rounded-none shadow-[3px_3px_0px_0px_rgba(0,0,0,1)]"
+                                  : isGlass
+                                    ? "bg-white/10 border-white/25 text-white backdrop-blur-md"
+                                    : cn(currentTheme.bg, currentTheme.border, currentTheme.text)
+                            )}
+                            aria-expanded={activeDropdown === 'app-lang'}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className="text-base shrink-0">{selectedLangOpt.flag}</span>
+                              <span className="text-sm font-bold truncate">{selectedLangOpt.nativeName}</span>
+                              <span className="text-xs opacity-65 truncate">({selectedLangOpt.englishName})</span>
+                            </div>
+                            <ChevronDown className={cn("w-4 h-4 shrink-0 transition-transform", activeDropdown === 'app-lang' && "rotate-180")} />
+                          </button>
+                        )
+                      })()}
                     </div>
 
                     {/* Scrollable Middle: Theme & Fonts */}
@@ -5698,6 +5985,98 @@ const Translator = () => {
               style={{ maxHeight: dropdownCoords.maxHeight }}
               className="overflow-y-auto overscroll-contain scrollbar-thin scrollbar-thumb-white/10"
             >
+              {activeDropdown === 'app-lang' && (
+                <div>
+                  <div
+                    className={cn(
+                      "sticky top-0 z-10 p-2 border-b",
+                      isCyber
+                        ? "bg-black border-[#00f2ff]/30"
+                        : isBrutal
+                          ? "bg-white border-b-2 border-black"
+                          : isGlass
+                            ? "bg-[#1a1c1e]/95 border-white/15 backdrop-blur-xl"
+                            : theme === 'dark'
+                              ? "bg-[#0f0f0f] border-white/15"
+                              : currentTheme.isDark
+                                ? "bg-[#262626] border-white/10"
+                                : "bg-white border-gray-200"
+                    )}
+                  >
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 opacity-60 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={appLangSearch}
+                        onChange={(e) => setAppLangSearch(e.target.value)}
+                        placeholder={stagedSettings.appLang === 'my' ? 'ဘာသာစကား ရှာဖွေရန်...' : 'Search app languages...'}
+                        className={cn(
+                          "w-full min-h-[38px] pl-8 pr-3 border text-xs focus:outline-none",
+                          !isBrutal && "rounded-lg",
+                          isCyber
+                            ? "bg-black border-[#00f2ff]/50 text-[#00f2ff] placeholder-[#00f2ff]/40"
+                            : isBrutal
+                              ? "bg-white border-2 border-black text-black rounded-none placeholder-black/45"
+                              : currentTheme.isDark
+                                ? "bg-white/5 border-white/15 text-white placeholder-gray-400"
+                                : "bg-gray-50 border-gray-300 text-gray-900 placeholder-gray-400"
+                        )}
+                      />
+                    </div>
+                  </div>
+                  {APP_LANGUAGE_OPTIONS.filter((langOpt) => {
+                    const q = appLangSearch.trim().toLowerCase()
+                    if (!q) return true
+                    return (
+                      langOpt.nativeName.toLowerCase().includes(q) ||
+                      langOpt.englishName.toLowerCase().includes(q) ||
+                      langOpt.code.toLowerCase().includes(q)
+                    )
+                  }).map((langOpt) => {
+                    const isSelected = stagedSettings.appLang === langOpt.code
+                    return (
+                      <button
+                        key={langOpt.code}
+                        type="button"
+                        onClick={() => {
+                          updateStaged('appLang', langOpt.code)
+                          setActiveDropdown(null)
+                          setAppLangSearch('')
+                        }}
+                        className={cn(
+                          "w-full min-h-[44px] text-left px-4 py-2.5 text-sm transition-colors flex items-center justify-between gap-2 border-b last:border-b-0",
+                          currentTheme.isDark ? "border-white/5" : "border-black/5",
+                          isSelected
+                            ? (isCyber
+                                ? "bg-[#00f2ff] text-black font-bold"
+                                : theme === 'dark'
+                                  ? "bg-white text-black font-semibold"
+                                  : isBrutal
+                                    ? "bg-black text-white font-bold"
+                                    : currentTheme.isDark
+                                      ? "bg-emerald-600 text-white font-medium"
+                                      : cn(currentTheme.accent, currentTheme.accentText, "font-semibold"))
+                            : (isCyber
+                                ? "text-[#00f2ff] hover:bg-[#00f2ff]/10"
+                                : currentTheme.isDark
+                                  ? "text-gray-200 hover:bg-white/10"
+                                  : "text-gray-800 hover:bg-gray-100")
+                        )}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <span className="text-base shrink-0">{langOpt.flag}</span>
+                          <span className="truncate font-semibold">{langOpt.nativeName}</span>
+                          <span className={cn("text-xs truncate", isSelected ? "opacity-80" : "opacity-60")}>
+                            {langOpt.englishName}
+                          </span>
+                        </span>
+                        {isSelected && <Check className="w-4 h-4 shrink-0" />}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+
               {activeDropdown === 'theme' && (Object.keys(THEME_CONFIG) as Theme[]).map((thm) => {
                 const isSelected = stagedSettings.theme === thm
                 return (
@@ -5875,11 +6254,29 @@ const Translator = () => {
         document.body
       )}
 
+      {/* Gemini 4 Live Studio */}
+      <GeminiLiveStudio
+        windowState={geminiLiveState}
+        onChangeWindowState={setGeminiLiveState}
+        theme={theme}
+        themeConfig={currentTheme}
+        themeHover={themeHover}
+        appLang={appLang}
+        fontClass={currentFont.class}
+        myanmarFontClass={currentMyanmarFont.class}
+        geminiApiKey={geminiApiKey}
+        onSaveEntriesToChat={handleSaveGeminiLiveEntries}
+        onOpenApiSettings={() => {
+          setActiveSettingsTab('api')
+          setIsSettingsOpen(true)
+        }}
+      />
+
       {/* In-App GitHub Update Dialog */}
       <AppUpdateDialog
         isOpen={isUpdateDialogOpen}
         updateInfo={updateInfo}
-        lang={appLang}
+        lang={appLang === 'my' ? 'my' : 'en'}
         themeProps={{
           isCyber,
           isBrutal,

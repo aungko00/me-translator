@@ -24,6 +24,7 @@ export default function GoogleAnalytics({ measurementId }: GoogleAnalyticsProps)
     }
 
     if (isRunningInsideCapacitor()) {
+      initGoogleAnalytics();
       return;
     }
 
@@ -36,10 +37,16 @@ export default function GoogleAnalytics({ measurementId }: GoogleAnalyticsProps)
         if (id) {
           setResolvedId(id);
           initGoogleAnalytics(id);
+        } else {
+          const fallbackId = initGoogleAnalytics();
+          if (fallbackId) setResolvedId(fallbackId);
         }
       })
       .catch(() => {
-        // Ignore network/offline errors during analytics config lookup
+        if (!cancelled) {
+          const fallbackId = initGoogleAnalytics();
+          if (fallbackId) setResolvedId(fallbackId);
+        }
       });
 
     return () => {

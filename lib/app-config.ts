@@ -1,8 +1,19 @@
-export const APP_VERSION = '1.1.21';
-export const ANDROID_VERSION_CODE = 131;
+export const APP_VERSION = '1.1.22';
+export const ANDROID_VERSION_CODE = 132;
 export const DEFAULT_GITHUB_REPO = 'aungko00/me-translator';
 
 export const RELEASE_HISTORY = [
+  {
+    version: '1.1.22',
+    titleEn: 'Gemini 4 Live & 120+ App Languages',
+    titleMy: 'Gemini 4 Live နှင့် ဘာသာစကား ၁၂၀+ စနစ်',
+    notesEn: [
+      'Gemini 4 Live & 120+ App Languages: Added a theme-matched App Language dropdown with 120+ languages and unrestricted Default conversational mode across any spoken language.',
+    ],
+    notesMy: [
+      'Gemini 4 Live & ဘာသာစကား ၁၂၀+ စနစ် - Theme များနှင့်လိုက်ဖက်သော App Language Dropdown ဖြင့် ဘာသာစကား ၁၂၀+ ရွေးချယ်နိုင်ပြီး Default စနစ်တွင် မည်သည့်ဘာသာစကားဖြင့်မဆို လွတ်လပ်စွာ စကားပြောနိုင်ပါပြီ။',
+    ],
+  },
   {
     version: '1.1.21',
     titleEn: 'Floating Translator Button Fix',
@@ -90,5 +101,5 @@ export const RELEASE_HISTORY = [
 ];
 
 export const RELEASE_WHATS_NEW =
-  '• Floating Translator Button Fix: Fixed duplicate floating buttons to keep a single icon button, and Maximize now returns directly to the Main Chat Page.\n\n' +
-  '• Floating Translator ခလုတ် ပြင်ဆင်မှု - Floating ခလုတ် နှစ်ခုဖြစ်နေခြင်းကို Icon တစ်ခုတည်းဖြစ်အောင် ပြင်ဆင်ထားပြီး Maximize နှိပ်ပါက Main Chat Page သို့ တိုက်ရိုက်ပြန်ရောက်စေပါသည်။';
+  '• Gemini 4 Live & 120+ App Languages: Added a theme-matched App Language dropdown with 120+ languages and unrestricted Default conversational mode across any spoken language.\n\n' +
+  '• Gemini 4 Live & ဘာသာစကား ၁၂၀+ စနစ် - Theme များနှင့်လိုက်ဖက်သော App Language Dropdown ဖြင့် ဘာသာစကား ၁၂၀+ ရွေးချယ်နိုင်ပြီး Default စနစ်တွင် မည်သည့်ဘာသာစကားဖြင့်မဆို လွတ်လပ်စွာ စကားပြောနိုင်ပါပြီ။';

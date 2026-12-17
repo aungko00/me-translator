@@ -1,5 +1,8 @@
 import type {NextConfig} from 'next';
 
+process.env.WS_NO_BUFFER_UTIL = '1';
+process.env.WS_NO_UTF_8_VALIDATE = '1';
+
 const isDev = process.env.NODE_ENV !== 'production';
 const isCapacitorBuild = process.env.CAPACITOR_BUILD === 'true';
 
@@ -9,6 +12,7 @@ const nextConfig: NextConfig = {
   trailingSlash: isCapacitorBuild ? true : false,
   reactStrictMode: false,
   devIndicators: false,
+  serverExternalPackages: ['@google/genai', 'ws', 'bufferutil', 'utf-8-validate'],
   allowedDevOrigins: [
     '*.asia-east1.run.app',
     '*.run.app',

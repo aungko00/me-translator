@@ -4,6 +4,7 @@ import { isRunningInsideCapacitor } from '@/lib/app-update';
 const GA_MEASUREMENT_ID_PATTERN = /^G-[A-Z0-9]{4,20}$/i;
 const GA_CLIENT_ID_STORAGE_KEY = 'me_translator_ga_client_id';
 const GA_SCRIPT_ELEMENT_ID = 'me-translator-ga4-script';
+const FALLBACK_GA_MEASUREMENT_ID = 'G-3RWC9JN40K';
 
 export type AppPlatform = 'android_apk' | 'pwa_standalone' | 'web';
 
@@ -37,17 +38,16 @@ export function detectAppPlatform(): AppPlatform {
   return isStandalone ? 'pwa_standalone' : 'web';
 }
 
-function getOrCreateAnonymousClientId(): string {
+function getOrCreateNumericClientId(): string {
   if (typeof window === 'undefined') return '';
   try {
     const existing = window.localStorage.getItem(GA_CLIENT_ID_STORAGE_KEY);
-    if (existing && /^[a-z0-9._-]{8,64}$/i.test(existing)) {
+    if (existing && /^\d+\.\d+$/.test(existing)) {
       return existing;
     }
-    const generated =
-      typeof window.crypto?.randomUUID === 'function'
-        ? window.crypto.randomUUID()
-        : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+    const rand = Math.floor(100000000 + Math.random() * 2000000000);
+    const ts = Math.floor(Date.now() / 1000);
+    const generated = `${rand}.${ts}`;
     window.localStorage.setItem(GA_CLIENT_ID_STORAGE_KEY, generated);
     return generated;
   } catch {
@@ -72,8 +72,9 @@ function ensureGtagQueue(): void {
   if (typeof window === 'undefined') return;
   window.dataLayer = window.dataLayer || [];
   if (typeof window.gtag !== 'function') {
-    window.gtag = function gtag(...args: unknown[]) {
-      window.dataLayer?.push(args);
+    window.gtag = function gtag() {
+      // Google gtag.js strictly requires an Arguments object rather than a plain JS Array.
+      window.dataLayer?.push(arguments);
     };
   }
 }
@@ -84,7 +85,8 @@ export function initGoogleAnalytics(overrideMeasurementId?: string): string {
   const measurementId =
     normalizeMeasurementId(overrideMeasurementId) ||
     getEnvMeasurementId() ||
-    normalizeMeasurementId(window.__meTranslatorGaInitialized);
+    normalizeMeasurementId(window.__meTranslatorGaInitialized) ||
+    FALLBACK_GA_MEASUREMENT_ID;
   if (!measurementId) return '';
 
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -92,7 +94,11 @@ export function initGoogleAnalytics(overrideMeasurementId?: string): string {
   }
 
   const platform = detectAppPlatform();
-  const clientId = getOrCreateAnonymousClientId();
+  const isNativeContainer =
+    platform === 'android_apk' ||
+    window.location?.protocol === 'capacitor:' ||
+    window.location?.protocol === 'file:';
+  const nativeClientId = isNativeContainer ? getOrCreateNumericClientId() : '';
   const pageLocation = getSanitizedPageLocation(platform);
 
   ensureGtagQueue();
@@ -108,23 +114,19 @@ export function initGoogleAnalytics(overrideMeasurementId?: string): string {
   if (window.__meTranslatorGaInitialized !== measurementId) {
     window.__meTranslatorGaInitialized = measurementId;
     window.gtag?.('js', new Date());
-    window.gtag?.('config', measurementId, {
-      send_page_view: false,
-      anonymize_ip: true,
-      cookie_flags: 'SameSite=Lax',
-      ...(clientId ? { client_id: clientId } : {}),
-    });
-
     window.gtag?.('set', 'user_properties', {
       app_platform: platform,
       app_version: APP_VERSION,
     });
-
-    window.gtag?.('event', 'page_view', {
+    window.gtag?.('config', measurementId, {
       page_title: document.title || 'ME Translator',
       page_location: pageLocation,
       app_platform: platform,
       app_version: APP_VERSION,
+      anonymize_ip: true,
+      cookie_flags:
+        window.location?.protocol === 'https:' ? 'SameSite=None;Secure' : 'SameSite=Lax',
+      ...(nativeClientId ? { client_id: nativeClientId } : {}),
     });
   }
 
