@@ -1,8 +1,19 @@
-export const APP_VERSION = '1.1.22';
-export const ANDROID_VERSION_CODE = 132;
+export const APP_VERSION = '1.1.23';
+export const ANDROID_VERSION_CODE = 133;
 export const DEFAULT_GITHUB_REPO = 'aungko00/me-translator';
 
 export const RELEASE_HISTORY = [
+  {
+    version: '1.1.23',
+    titleEn: 'Bug Fixes',
+    titleMy: 'Bug ပြင်ဆင်ချက်',
+    notesEn: [
+      'Fixed minor bugs.',
+    ],
+    notesMy: [
+      'Bug အနည်းငယ် ပြင်ဆင်ထားပါသည်။',
+    ],
+  },
   {
     version: '1.1.22',
     titleEn: 'Gemini 4 Live & 120+ App Languages',
@@ -101,5 +112,4 @@ export const RELEASE_HISTORY = [
 ];
 
 export const RELEASE_WHATS_NEW =
-  '• Gemini 4 Live & 120+ App Languages: Added a theme-matched App Language dropdown with 120+ languages and unrestricted Default conversational mode across any spoken language.\n\n' +
-  '• Gemini 4 Live & ဘာသာစကား ၁၂၀+ စနစ် - Theme များနှင့်လိုက်ဖက်သော App Language Dropdown ဖြင့် ဘာသာစကား ၁၂၀+ ရွေးချယ်နိုင်ပြီး Default စနစ်တွင် မည်သည့်ဘာသာစကားဖြင့်မဆို လွတ်လပ်စွာ စကားပြောနိုင်ပါပြီ။';
+  'Bug အနည်းငယ် ပြင်ဆင်ထားပါသည်။';

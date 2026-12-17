@@ -459,9 +459,9 @@ export const GEMINI_MODELS: ModelOption[] = [
   {
     id: 'gemini-4-carbon',
     name: 'Gemini 4 Carbon',
-    badge: 'Deep Reasoning',
-    description: 'အနက်နဲဆုံး အဓိပ္ပာယ်ဖော်ထုတ်မှုနှင့် အဆင့်မြင့် ဘာသာပြန်ဆိုမှု',
-    descriptionEn: 'Deep contextual comprehension and nuanced multi-lingual translation',
+    badge: 'Recommended (Live)',
+    description: 'Gemini 4 Live နှင့် အနက်နဲဆုံး အဓိပ္ပာယ်ဖော်ထုတ်မှုများအတွက် အကြံပြုထားသော Google AI model',
+    descriptionEn: 'Recommended for Gemini 4 Live & deep contextual multi-lingual reasoning',
   },
 ]
 

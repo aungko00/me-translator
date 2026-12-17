@@ -21,6 +21,12 @@ import {
   toTrainedVoiceOptionId,
   resolveVoiceGender,
 } from '@/lib/gemini-live/voice-training'
+import { isRunningInsideCapacitor } from '@/lib/app-update'
+import { previewLiveVoiceDirect } from '@/lib/gemini-live/capacitor-direct'
+import {
+  localizeVoiceName,
+  localizeVoiceAccent,
+} from '@/lib/gemini-live/voices-catalog'
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -131,14 +137,18 @@ export default function GeminiVoiceSelector({
         return false
       }
       if (!q) return true
+      const localized = localizeVoiceName(v.id, appLang, v.display_name).toLowerCase()
+      const localizedAccent = localizeVoiceAccent(v.accent, appLang).toLowerCase()
       return (
+        localized.includes(q) ||
         v.display_name.toLowerCase().includes(q) ||
         v.id.toLowerCase().includes(q) ||
+        localizedAccent.includes(q) ||
         (v.accent && v.accent.toLowerCase().includes(q)) ||
         v.gender.toLowerCase().includes(q)
       )
     })
-  }, [voices, searchQuery, genderFilter])
+  }, [voices, searchQuery, genderFilter, appLang])
 
   const stopPreviewAudio = () => {
     if (audioRef.current) {
@@ -194,32 +204,45 @@ export default function GeminiVoiceSelector({
       let audioDataUrl = previewCacheRef.current.get(cacheKey)
 
       if (!audioDataUrl) {
-        const res = await fetch('/api/gemini-live/voice-preview', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+        const resolvedGender = resolveVoiceGender(
+          payload.voiceName,
+          payload.voiceGender || payload.trainedVoice?.gender
+        )
+        if (isRunningInsideCapacitor()) {
+          const direct = await previewLiveVoiceDirect({
             voiceName: payload.voiceName,
-            voiceGender: resolveVoiceGender(
-              payload.voiceName,
-              payload.voiceGender || payload.trainedVoice?.gender
-            ),
+            voiceGender: resolvedGender,
             appLang,
             trainedVoice: payload.trainedVoice || null,
             apiKey: geminiApiKey,
-          }),
-        })
-        const data = await res.json().catch(() => ({}))
-        if (!res.ok || !data?.audioBase64) {
-          throw new Error(
-            data?.message ||
-              data?.error ||
-              (isMy
-                ? 'အသံနမူနာ ဖွင့်မရပါ။'
-                : 'Could not generate voice preview.')
-          )
+          })
+          const mime = direct.mimeType || 'audio/wav'
+          audioDataUrl = `data:${mime};base64,${direct.audioBase64}`
+        } else {
+          const res = await fetch('/api/gemini-live/voice-preview', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              voiceName: payload.voiceName,
+              voiceGender: resolvedGender,
+              appLang,
+              trainedVoice: payload.trainedVoice || null,
+              apiKey: geminiApiKey,
+            }),
+          })
+          const data = await res.json().catch(() => ({}))
+          if (!res.ok || !data?.audioBase64) {
+            throw new Error(
+              data?.message ||
+                data?.error ||
+                (isMy
+                  ? 'အသံနမူနာ ဖွင့်မရပါ။'
+                  : 'Could not generate voice preview.')
+            )
+          }
+          const mime = data.mimeType || 'audio/wav'
+          audioDataUrl = `data:${mime};base64,${data.audioBase64}`
         }
-        const mime = data.mimeType || 'audio/wav'
-        audioDataUrl = `data:${mime};base64,${data.audioBase64}`
         previewCacheRef.current.set(cacheKey, audioDataUrl)
       }
 
@@ -306,7 +329,9 @@ export default function GeminiVoiceSelector({
 
   const activeDisplayName = selectedTrainedProfile
     ? selectedTrainedProfile.name
-    : selectedPresetVoice?.display_name || selectedVoiceId
+    : selectedPresetVoice
+      ? localizeVoiceName(selectedPresetVoice.id, appLang, selectedPresetVoice.display_name)
+      : localizeVoiceName(selectedVoiceId, appLang)
   const activeGender = selectedTrainedProfile
     ? selectedTrainedProfile.gender
     : selectedPresetVoice?.gender
@@ -331,7 +356,7 @@ export default function GeminiVoiceSelector({
           ) : (
             <Volume2 className={cn('w-4 h-4 shrink-0', themeConfig.icon)} />
           )}
-          <span className="truncate font-bold">{activeDisplayName}</span>
+          <span className="truncate font-bold leading-[1.65] py-0.5">{activeDisplayName}</span>
           {selectedTrainedProfile ? (
             <span
               className={cn(
@@ -347,7 +372,7 @@ export default function GeminiVoiceSelector({
               {isMy ? 'Train ✓' : 'Trained ✓'}
             </span>
           ) : activeGender ? (
-            <span className={cn('text-[11px] shrink-0', themeConfig.textMuted)}>
+            <span className={cn('text-[11px] shrink-0 leading-[1.65] py-0.5', themeConfig.textMuted)}>
               · {genderLabel(activeGender)}
             </span>
           ) : null}
@@ -640,6 +665,8 @@ export default function GeminiVoiceSelector({
                   voice.id.toLowerCase() === selectedVoiceId.toLowerCase()
                 const isLoading = loadingVoiceId === voice.id
                 const isPlaying = playingVoiceId === voice.id
+                const localizedName = localizeVoiceName(voice.id, appLang, voice.display_name)
+                const localizedAccent = localizeVoiceAccent(voice.accent, appLang)
 
                 return (
                   <div
@@ -668,18 +695,18 @@ export default function GeminiVoiceSelector({
                       className="flex-1 min-w-0 min-h-[44px] px-2.5 py-1.5 flex items-center justify-between gap-2 text-left"
                     >
                       <div className="min-w-0">
-                        <div className="text-xs font-bold truncate flex items-center gap-1.5">
-                          <span className="truncate">{voice.display_name}</span>
+                        <div className="text-xs font-bold truncate leading-[1.65] py-0.5 flex items-center gap-1.5">
+                          <span className="truncate">{localizedName}</span>
                           {isSelected && (
                             <Check className={cn('w-3.5 h-3.5 shrink-0', themeConfig.icon)} />
                           )}
                         </div>
-                        <div className={cn('text-[11px] truncate', themeConfig.textMuted)}>
+                        <div className={cn('text-[11px] truncate leading-[1.65] py-0.5', themeConfig.textMuted)}>
                           <span>{genderLabel(voice.gender)}</span>
-                          {voice.accent ? (
+                          {localizedAccent ? (
                             <>
                               <span aria-hidden="true"> · </span>
-                              <span>{voice.accent}</span>
+                              <span>{localizedAccent}</span>
                             </>
                           ) : null}
                         </div>
@@ -701,8 +728,8 @@ export default function GeminiVoiceSelector({
                       }
                       aria-label={
                         isPlaying
-                          ? `Stop ${voice.display_name} preview`
-                          : `Play ${voice.display_name} preview`
+                          ? `Stop ${localizedName} preview`
+                          : `Play ${localizedName} preview`
                       }
                       className={cn(
                         'min-h-[44px] min-w-[44px] flex items-center justify-center border shrink-0 transition-all',

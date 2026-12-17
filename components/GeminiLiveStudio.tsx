@@ -72,6 +72,17 @@ import {
 } from '@/lib/gemini-live/pronunciation-memory'
 import GeminiVoiceSelector, { type LiveVoiceItem } from '@/components/GeminiVoiceSelector'
 import {
+  CURATED_STUDIO_VOICES,
+  localizeVoiceName,
+} from '@/lib/gemini-live/voices-catalog'
+import { isRunningInsideCapacitor } from '@/lib/app-update'
+import {
+  CapacitorLiveSessionClient,
+  listLiveVoicesDirect,
+  evaluateVoiceTrainDirect,
+  checkPronunciationDirect,
+} from '@/lib/gemini-live/capacitor-direct'
+import {
   getAppLanguageOption,
   isPresetLiveInstruction,
   isCoachPresetInstruction,
@@ -338,14 +349,7 @@ const STUDIO_COPY = {
   },
 }
 
-const DEFAULT_FALLBACK_VOICES: LiveVoiceItem[] = [
-  { id: 'Zephyr', display_name: 'Zephyr', gender: 'female' },
-  { id: 'Puck', display_name: 'Puck', gender: 'male' },
-  { id: 'Kore', display_name: 'Kore', gender: 'female' },
-  { id: 'Charon', display_name: 'Charon', gender: 'male' },
-  { id: 'Fenrir', display_name: 'Fenrir', gender: 'male' },
-  { id: 'Aoede', display_name: 'Aoede', gender: 'female' },
-]
+const DEFAULT_FALLBACK_VOICES: LiveVoiceItem[] = CURATED_STUDIO_VOICES
 
 export default function GeminiLiveStudio({
   windowState,
@@ -428,6 +432,7 @@ export default function GeminiLiveStudio({
   // Refs for callbacks & timers
   const sessionIdRef = useRef<string | null>(null)
   const eventSourceRef = useRef<EventSource | null>(null)
+  const directLiveClientRef = useRef<CapacitorLiveSessionClient | null>(null)
   const micMutedRef = useRef<boolean>(false)
   const entriesRef = useRef<GeminiLiveEntry[]>(entries)
   const systemInstructionRef = useRef<string>(systemInstruction)
@@ -606,19 +611,28 @@ export default function GeminiLiveStudio({
     }
   }, [selectedVoice, trainedVoices, trainedHydrated])
 
-  // Load dynamic preset voices via liveAi.voices.list
+  // Load dynamic preset voices via liveAi.voices.list (Web server or direct Capacitor SDK)
   useEffect(() => {
     if (windowState === 'closed') return
     let cancelled = false
-    fetch('/api/gemini-live/voices', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ apiKey: geminiApiKey }),
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!cancelled && data?.voices && Array.isArray(data.voices) && data.voices.length > 0) {
-          const list = data.voices as LiveVoiceItem[]
+
+    const loadVoices = async () => {
+      try {
+        let list: LiveVoiceItem[] = CURATED_STUDIO_VOICES
+        if (isRunningInsideCapacitor()) {
+          list = await listLiveVoicesDirect(geminiApiKey)
+        } else {
+          const res = await fetch('/api/gemini-live/voices', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ apiKey: geminiApiKey }),
+          })
+          const data = res.ok ? await res.json().catch(() => null) : null
+          if (data?.voices && Array.isArray(data.voices) && data.voices.length > 0) {
+            list = data.voices as LiveVoiceItem[]
+          }
+        }
+        if (!cancelled && list.length > 0) {
           setVoices(list)
           setSelectedVoice((curr) => {
             if (isTrainedVoiceId(curr)) return curr
@@ -626,10 +640,12 @@ export default function GeminiLiveStudio({
             return match ? match.id : list[0].id
           })
         }
-      })
-      .catch(() => {
-        // Keep curated fallback voices
-      })
+      } catch {
+        // Keep curated 30-voice studio catalog
+      }
+    }
+
+    void loadVoices()
     return () => {
       cancelled = true
     }
@@ -694,8 +710,9 @@ export default function GeminiLiveStudio({
     if (activeTrainedVoiceForSession) {
       return `${activeTrainedVoiceForSession.name} (Train)`
     }
-    return selectedVoice
-  }, [activeTrainedVoiceForSession, selectedVoice])
+    const match = voices.find((v) => v.id.toLowerCase() === selectedVoice.toLowerCase())
+    return localizeVoiceName(selectedVoice, appLang, match?.display_name)
+  }, [activeTrainedVoiceForSession, selectedVoice, voices, appLang])
 
   const resetCapturedTrainingAudio = useCallback(() => {
     trainingChunksRef.current = []
@@ -738,12 +755,10 @@ export default function GeminiLiveStudio({
       setIsEvaluatingVoice(true)
 
       try {
-        const res = await fetch('/api/gemini-live/voice-train', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+        let data: any = {}
+        if (isRunningInsideCapacitor()) {
+          data = await evaluateVoiceTrainDirect({
             audioBase64: encoded.wavBase64,
-            mimeType: 'audio/wav',
             profileName: targetProfile.name,
             sampleDurationSec: encoded.durationSec,
             accumulatedSpeechSec: speechTotal,
@@ -753,11 +768,29 @@ export default function GeminiLiveStudio({
             recentUtterances: utterances,
             appLang,
             apiKey: geminiApiKey,
-          }),
-        })
-        const data = await res.json().catch(() => ({}))
-        if (!res.ok) {
-          return
+          })
+        } else {
+          const res = await fetch('/api/gemini-live/voice-train', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              audioBase64: encoded.wavBase64,
+              mimeType: 'audio/wav',
+              profileName: targetProfile.name,
+              sampleDurationSec: encoded.durationSec,
+              accumulatedSpeechSec: speechTotal,
+              capturedTurns: turnsTotal,
+              capturedWordsCount: wordsTotal,
+              checkpointCount: checkpointsSoFar,
+              recentUtterances: utterances,
+              appLang,
+              apiKey: geminiApiKey,
+            }),
+          })
+          data = await res.json().catch(() => ({}))
+          if (!res.ok) {
+            return
+          }
         }
 
         const nextStatus: 'complete' | 'training' = data.isComplete ? 'complete' : 'training'
@@ -1083,9 +1116,14 @@ export default function GeminiLiveStudio({
       eventSourceRef.current = null
     }
 
+    if (directLiveClientRef.current) {
+      directLiveClientRef.current.close()
+      directLiveClientRef.current = null
+    }
+
     const sid = sessionIdRef.current
     sessionIdRef.current = null
-    if (sid) {
+    if (sid && sid !== 'capacitor-direct') {
       fetch('/api/gemini-live', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1173,23 +1211,28 @@ export default function GeminiLiveStudio({
 
         // Respect 1 FPS video streaming guidance for Gemini 4 Live
         videoFrameTimerRef.current = setInterval(() => {
+          const directClient = directLiveClientRef.current
           const sid = sessionIdRef.current
           const videoEl = videoPreviewRef.current
-          if (!sid || !videoEl) return
+          if ((!directClient && !sid) || !videoEl) return
           if (!videoCanvasRef.current) {
             videoCanvasRef.current = document.createElement('canvas')
           }
           const jpegBase64 = captureVideoFrameJpegBase64(videoEl, videoCanvasRef.current, 640)
           if (jpegBase64) {
-            fetch('/api/gemini-live', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                action: 'video',
-                sessionId: sid,
-                video: jpegBase64,
-              }),
-            }).catch(() => {})
+            if (directClient) {
+              directClient.sendVideoJpeg(jpegBase64)
+            } else if (sid) {
+              fetch('/api/gemini-live', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  action: 'video',
+                  sessionId: sid,
+                  video: jpegBase64,
+                }),
+              }).catch(() => {})
+            }
           }
         }, 1000)
       } catch (err: any) {
@@ -1288,92 +1331,170 @@ export default function GeminiLiveStudio({
         apiKey: geminiApiKey,
       }
 
-      const startRes = await fetch('/api/gemini-live', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(startPayload),
-      })
-      const startData = await startRes.json().catch(() => ({}))
-      if (!startRes.ok || !startData?.sessionId) {
-        setErrorKind('api')
-        throw new Error(
-          startData?.message ||
-            startData?.error ||
-            (isMy
-              ? 'Gemini 4 Live API ချိတ်ဆက်မရပါ။'
-              : 'Failed to connect to Gemini 4 Live API.')
+      const applyPronunciationCheck = (nextCheck: Record<string, unknown>) => {
+        const targetPhrase = String(nextCheck.targetPhrase || '').trim()
+        if (!targetPhrase) return
+        const { items, updatedItem } = upsertPronunciationCheck(
+          pronunciationMemoryRef.current,
+          {
+            language: String(nextCheck.language || appLangOpt.englishName || 'General'),
+            targetPhrase,
+            phoneticReading: String(nextCheck.phoneticReading || ''),
+            passed: Boolean(nextCheck.passed),
+            score: Number(nextCheck.score),
+            heardNote: String(nextCheck.heardNote || ''),
+            coachingTip: String(nextCheck.coachingTip || ''),
+          }
         )
+        pronunciationMemoryRef.current = items
+        setPronunciationMemory(items)
+        setLatestPronCheck(updatedItem)
+        setPracticeTargetInput(updatedItem.targetPhrase)
+        setPracticeLanguageInput(updatedItem.language)
       }
 
-      const sid = String(startData.sessionId)
-      sessionIdRef.current = sid
-
-      const es = new EventSource(`/api/gemini-live?sessionId=${encodeURIComponent(sid)}`)
-      eventSourceRef.current = es
-
-      es.onmessage = (ev) => {
-        try {
-          const msg = JSON.parse(ev.data)
-          if (msg.type === 'input' && typeof msg.text === 'string') {
-            draftInputRef.current = draftInputRef.current
-              ? `${draftInputRef.current}${msg.text}`
-              : msg.text
-            setDraftInput(draftInputRef.current)
-          } else if (msg.type === 'output' && typeof msg.text === 'string') {
-            draftOutputRef.current = draftOutputRef.current
-              ? `${draftOutputRef.current}${msg.text}`
-              : msg.text
-            setDraftOutput(draftOutputRef.current)
-          } else if (msg.type === 'audio' && typeof msg.data === 'string') {
-            pcmPlayerRef.current?.enqueueBase64(msg.data)
-          } else if (msg.type === 'interrupted') {
-            pcmPlayerRef.current?.clearQueue()
-            commitDraftTurn()
-          } else if (msg.type === 'status') {
-            setInteractionStatus(
-              msg.interactionStatus === 'IN_PROGRESS' ? 'IN_PROGRESS' : 'IDLE'
-            )
-          } else if (msg.type === 'pronunciationCheck' && msg.check && typeof msg.check === 'object') {
-            const nextCheck = msg.check as Record<string, unknown>
-            const targetPhrase = String(nextCheck.targetPhrase || '').trim()
-            if (targetPhrase) {
-              const { items, updatedItem } = upsertPronunciationCheck(
-                pronunciationMemoryRef.current,
-                {
-                  language: String(nextCheck.language || appLangOpt.englishName || 'General'),
-                  targetPhrase,
-                  phoneticReading: String(nextCheck.phoneticReading || ''),
-                  passed: Boolean(nextCheck.passed),
-                  score: Number(nextCheck.score),
-                  heardNote: String(nextCheck.heardNote || ''),
-                  coachingTip: String(nextCheck.coachingTip || ''),
-                }
+      if (isRunningInsideCapacitor()) {
+        if (!geminiApiKey.trim()) {
+          setErrorKind('api')
+          throw new Error(
+            isMy
+              ? 'Gemini 4 Live အသုံးပြုရန် Settings > API တွင် သင့် Gemini API Key ထည့်ပေးပါ။'
+              : 'Please enter your Gemini API Key in Settings > API to use Gemini 4 Live.'
+          )
+        }
+        const directClient = new CapacitorLiveSessionClient()
+        directLiveClientRef.current = directClient
+        await directClient.connect(
+          {
+            apiKey: geminiApiKey,
+            voiceName: trainedVoiceObj ? trainedVoiceObj.baseVoiceId : selectedVoice,
+            voiceGender: activeVoiceGender,
+            trainedVoice: trainedVoiceObj,
+            thinkingLevel: thinkingDepth,
+            systemInstruction,
+            strictPronunciation: strictPronunciationMode,
+            turnPatience,
+            pronunciationMemory: pronunciationMemoryRef.current.slice(0, 20),
+            memory: entriesRef.current.slice(-12).map((e) => ({
+              inputText: e.inputText,
+              outputText: e.outputText,
+            })),
+          },
+          {
+            onInputText: (text) => {
+              draftInputRef.current = draftInputRef.current
+                ? `${draftInputRef.current}${text}`
+                : text
+              setDraftInput(draftInputRef.current)
+            },
+            onOutputText: (text) => {
+              draftOutputRef.current = draftOutputRef.current
+                ? `${draftOutputRef.current}${text}`
+                : text
+              setDraftOutput(draftOutputRef.current)
+            },
+            onAudioBase64: (data) => {
+              pcmPlayerRef.current?.enqueueBase64(data)
+            },
+            onInterrupted: () => {
+              pcmPlayerRef.current?.clearQueue()
+              commitDraftTurn()
+            },
+            onStatus: (status) => {
+              setInteractionStatus(status)
+            },
+            onPronunciationCheck: (check) => {
+              applyPronunciationCheck(check)
+            },
+            onTurnComplete: () => {
+              commitDraftTurn()
+            },
+            onError: (message) => {
+              setErrorKind(
+                message.toLowerCase().includes('api') || message.toLowerCase().includes('key')
+                  ? 'api'
+                  : 'general'
               )
-              pronunciationMemoryRef.current = items
-              setPronunciationMemory(items)
-              setLatestPronCheck(updatedItem)
-              setPracticeTargetInput(updatedItem.targetPhrase)
-              setPracticeLanguageInput(updatedItem.language)
+              setErrorMsg(message)
+              stopSession()
+            },
+            onClosed: (reason) => {
+              if (reason) {
+                setErrorMsg(reason)
+              }
+              stopSession()
+            },
+          }
+        )
+        sessionIdRef.current = 'capacitor-direct'
+      } else {
+        const startRes = await fetch('/api/gemini-live', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(startPayload),
+        })
+        const startData = await startRes.json().catch(() => ({}))
+        if (!startRes.ok || !startData?.sessionId) {
+          setErrorKind('api')
+          throw new Error(
+            startData?.message ||
+              startData?.error ||
+              (isMy
+                ? 'Gemini 4 Live API ချိတ်ဆက်မရပါ။'
+                : 'Failed to connect to Gemini 4 Live API.')
+          )
+        }
+
+        const sid = String(startData.sessionId)
+        sessionIdRef.current = sid
+
+        const es = new EventSource(`/api/gemini-live?sessionId=${encodeURIComponent(sid)}`)
+        eventSourceRef.current = es
+
+        es.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data)
+            if (msg.type === 'input' && typeof msg.text === 'string') {
+              draftInputRef.current = draftInputRef.current
+                ? `${draftInputRef.current}${msg.text}`
+                : msg.text
+              setDraftInput(draftInputRef.current)
+            } else if (msg.type === 'output' && typeof msg.text === 'string') {
+              draftOutputRef.current = draftOutputRef.current
+                ? `${draftOutputRef.current}${msg.text}`
+                : msg.text
+              setDraftOutput(draftOutputRef.current)
+            } else if (msg.type === 'audio' && typeof msg.data === 'string') {
+              pcmPlayerRef.current?.enqueueBase64(msg.data)
+            } else if (msg.type === 'interrupted') {
+              pcmPlayerRef.current?.clearQueue()
+              commitDraftTurn()
+            } else if (msg.type === 'status') {
+              setInteractionStatus(
+                msg.interactionStatus === 'IN_PROGRESS' ? 'IN_PROGRESS' : 'IDLE'
+              )
+            } else if (msg.type === 'pronunciationCheck' && msg.check && typeof msg.check === 'object') {
+              applyPronunciationCheck(msg.check as Record<string, unknown>)
+            } else if (msg.type === 'turnComplete') {
+              commitDraftTurn()
+            } else if (msg.type === 'error') {
+              setErrorMsg(String(msg.message || 'Live session error'))
+              stopSession()
+            } else if (msg.type === 'closed') {
+              if (msg.reason) {
+                setErrorMsg(String(msg.reason))
+              }
+              stopSession()
             }
-          } else if (msg.type === 'turnComplete') {
-            commitDraftTurn()
-          } else if (msg.type === 'error') {
-            setErrorMsg(String(msg.message || 'Live session error'))
-            stopSession()
-          } else if (msg.type === 'closed') {
-            if (msg.reason) {
-              setErrorMsg(String(msg.reason))
-            }
+          } catch {
+            // ignore malformed SSE
+          }
+        }
+
+        es.onerror = () => {
+          if (sessionIdRef.current === sid) {
             stopSession()
           }
-        } catch {
-          // ignore malformed SSE
-        }
-      }
-
-      es.onerror = () => {
-        if (sessionIdRef.current === sid) {
-          stopSession()
         }
       }
 
@@ -1431,20 +1552,25 @@ export default function GeminiLiveStudio({
       zeroGain.connect(audioCtx.destination)
 
       pcmFlushTimerRef.current = setInterval(() => {
+        const directClient = directLiveClientRef.current
         const activeSid = sessionIdRef.current
-        if (!activeSid || pcmBufferRef.current.length === 0) return
+        if ((!directClient && !activeSid) || pcmBufferRef.current.length === 0) return
         const batch = pcmBufferRef.current.splice(0, pcmBufferRef.current.length)
         const pcmBase64 = encodePcm16kBase64(batch, audioCtx.sampleRate)
         if (!pcmBase64) return
-        fetch('/api/gemini-live', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'audio',
-            sessionId: activeSid,
-            audio: pcmBase64,
-          }),
-        }).catch(() => {})
+        if (directClient) {
+          directClient.sendAudioPcm(pcmBase64)
+        } else if (activeSid) {
+          fetch('/api/gemini-live', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'audio',
+              sessionId: activeSid,
+              audio: pcmBase64,
+            }),
+          }).catch(() => {})
+        }
       }, 140)
 
       setConnectionState('active')
@@ -1486,8 +1612,9 @@ export default function GeminiLiveStudio({
   const handleSendTextPrompt = async (e?: React.FormEvent) => {
     e?.preventDefault()
     const clean = textPrompt.trim()
+    const directClient = directLiveClientRef.current
     const sid = sessionIdRef.current
-    if (!clean || !sid) return
+    if (!clean || (!directClient && !sid)) return
     setTextPrompt('')
 
     setEntries((prev) =>
@@ -1503,23 +1630,28 @@ export default function GeminiLiveStudio({
     )
 
     try {
-      await fetch('/api/gemini-live', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'text',
-          sessionId: sid,
-          text: clean,
-        }),
-      })
+      if (directClient) {
+        directClient.sendText(clean)
+      } else if (sid) {
+        await fetch('/api/gemini-live', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'text',
+            sessionId: sid,
+            text: clean,
+          }),
+        })
+      }
     } catch {
       // ignore transient error
     }
   }
 
   const handleApplyContextUpdate = async () => {
+    const directClient = directLiveClientRef.current
     const sid = sessionIdRef.current
-    if (!sid) return
+    if (!directClient && !sid) return
     try {
       const trainedVoiceObj = activeTrainedVoiceForSession
         ? {
@@ -1532,26 +1664,41 @@ export default function GeminiLiveStudio({
           }
         : null
 
-      const res = await fetch('/api/gemini-live', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'context',
-          sessionId: sid,
+      const memorySlice = entriesRef.current.slice(-12).map((e) => ({
+        inputText: e.inputText,
+        outputText: e.outputText,
+      }))
+
+      if (directClient) {
+        directClient.updateContext({
           voiceGender: activeVoiceGender,
           systemInstruction,
+          trainedVoice: trainedVoiceObj,
           strictPronunciation: strictPronunciationMode,
           pronunciationMemory: pronunciationMemoryRef.current.slice(0, 20),
-          trainedVoice: trainedVoiceObj,
-          memory: entriesRef.current.slice(-12).map((e) => ({
-            inputText: e.inputText,
-            outputText: e.outputText,
-          })),
-        }),
-      })
-      if (res.ok) {
+          memory: memorySlice,
+        })
         setContextToast(true)
         setTimeout(() => setContextToast(false), 1800)
+      } else if (sid) {
+        const res = await fetch('/api/gemini-live', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'context',
+            sessionId: sid,
+            voiceGender: activeVoiceGender,
+            systemInstruction,
+            strictPronunciation: strictPronunciationMode,
+            pronunciationMemory: pronunciationMemoryRef.current.slice(0, 20),
+            trainedVoice: trainedVoiceObj,
+            memory: memorySlice,
+          }),
+        })
+        if (res.ok) {
+          setContextToast(true)
+          setTimeout(() => setContextToast(false), 1800)
+        }
       }
     } catch {
       // ignore
@@ -1593,23 +1740,35 @@ export default function GeminiLiveStudio({
     setIsCheckingAudioPron(true)
     try {
       const targetLang = practiceLanguageInput.trim() || appLangOpt.englishName
-      const res = await fetch('/api/gemini-live/pronunciation-check', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      let data: any = {}
+
+      if (isRunningInsideCapacitor()) {
+        data = await checkPronunciationDirect({
           audioBase64: encoded.wavBase64,
-          mimeType: 'audio/wav',
           targetPhrase: cleanTarget,
           language: targetLang,
           appLang,
           apiKey: geminiApiKey,
-        }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        setErrorKind(res.status === 401 ? 'api' : 'general')
-        setErrorMsg(String(data?.message || 'Pronunciation check failed.'))
-        return
+        })
+      } else {
+        const res = await fetch('/api/gemini-live/pronunciation-check', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            audioBase64: encoded.wavBase64,
+            mimeType: 'audio/wav',
+            targetPhrase: cleanTarget,
+            language: targetLang,
+            appLang,
+            apiKey: geminiApiKey,
+          }),
+        })
+        data = await res.json().catch(() => ({}))
+        if (!res.ok) {
+          setErrorKind(res.status === 401 ? 'api' : 'general')
+          setErrorMsg(String(data?.message || 'Pronunciation check failed.'))
+          return
+        }
       }
 
       const { items, updatedItem } = upsertPronunciationCheck(pronunciationMemoryRef.current, {
@@ -1625,21 +1784,28 @@ export default function GeminiLiveStudio({
       setPronunciationMemory(items)
       setLatestPronCheck(updatedItem)
 
+      const directClient = directLiveClientRef.current
       const sid = sessionIdRef.current
-      if (sid && !data.passed) {
-        await fetch('/api/gemini-live', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'text',
-            sessionId: sid,
-            text: `[Acoustic Judge Verification] Target: "${cleanTarget}". Raw spoken audio actually sounded like "${String(data.heardText || 'off-target')}". Issue: ${String(data.issueDetail || 'pronunciation mismatch')}. Do NOT mark passed—explain what was heard and ask the learner to try the same word again.`,
-          }),
-        }).catch(() => {})
+      const followUpText = `[Acoustic Judge Verification] Target: "${cleanTarget}". Raw spoken audio actually sounded like "${String(data.heardText || 'off-target')}". Issue: ${String(data.issueDetail || 'pronunciation mismatch')}. Do NOT mark passed—explain what was heard and ask the learner to try the same word again.`
+      if (!data.passed) {
+        if (directClient) {
+          directClient.sendText(followUpText)
+        } else if (sid) {
+          await fetch('/api/gemini-live', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'text',
+              sessionId: sid,
+              text: followUpText,
+            }),
+          }).catch(() => {})
+        }
       }
-    } catch {
-      setErrorKind('general')
-      setErrorMsg(isMy ? 'အသံထွက်စစ်ဆေးမှု မအောင်မြင်ပါ။' : 'Failed to verify audio.')
+    } catch (err: any) {
+      const msg = String(err?.message || '')
+      setErrorKind(msg.toLowerCase().includes('api') || msg.toLowerCase().includes('key') ? 'api' : 'general')
+      setErrorMsg(msg || (isMy ? 'အသံထွက်စစ်ဆေးမှု မအောင်မြင်ပါ။' : 'Failed to verify audio.'))
     } finally {
       setIsCheckingAudioPron(false)
     }
@@ -1656,15 +1822,19 @@ export default function GeminiLiveStudio({
       setSystemInstruction(appLangOpt.livePresets.coach)
     }
 
+    const practicePrompt = `Let's practice ONLY this one item step-by-step: [${item.language}] "${item.targetPhrase}"${item.phoneticReading ? ` (${item.phoneticReading})` : ''}. Model its exact pronunciation slowly once and wait for me to repeat only this item.`
+    const directClient = directLiveClientRef.current
     const sid = sessionIdRef.current
-    if (sid) {
+    if (directClient) {
+      directClient.sendText(practicePrompt)
+    } else if (sid) {
       await fetch('/api/gemini-live', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'text',
           sessionId: sid,
-          text: `Let's practice ONLY this one item step-by-step: [${item.language}] "${item.targetPhrase}"${item.phoneticReading ? ` (${item.phoneticReading})` : ''}. Model its exact pronunciation slowly once and wait for me to repeat only this item.`,
+          text: practicePrompt,
         }),
       }).catch(() => {})
     }
@@ -1795,8 +1965,8 @@ export default function GeminiLiveStudio({
             <AudioLines className="w-4 h-4" />
           </div>
           <div className="min-w-0 pr-1">
-            <div className="text-xs font-bold truncate">{copy.title}</div>
-            <div className={cn('text-[11px] truncate', themeConfig.textMuted)}>
+            <div className="text-xs font-bold truncate leading-[1.6] py-0.5">{copy.title}</div>
+            <div className={cn('text-[11px] truncate leading-[1.65] py-0.5', themeConfig.textMuted)}>
               {activeVoiceDisplayName} ·{' '}
               {connectionState === 'active'
                 ? isAiSpeaking
@@ -1915,10 +2085,10 @@ export default function GeminiLiveStudio({
           appLang === 'my' && myanmarFontClass
         )}
       >
-        {/* Top Studio Header */}
+        {/* Top Studio Header — responsive wrapping prevents mobile icon collisions */}
         <div
           className={cn(
-            'shrink-0 px-4 py-3 border-b flex items-center justify-between gap-3',
+            'shrink-0 px-3.5 sm:px-4 py-2.5 sm:py-3 border-b flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-2',
             isCyber
               ? 'border-[#00f2ff]/30'
               : isBrutal
@@ -1926,7 +2096,7 @@ export default function GeminiLiveStudio({
                 : themeConfig.border
           )}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="order-1 flex items-center gap-2.5 min-w-0 flex-1">
             <div
               className={cn(
                 'w-9 h-9 flex items-center justify-center shrink-0',
@@ -1938,19 +2108,21 @@ export default function GeminiLiveStudio({
               <AudioLines className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-bold truncate">{copy.title}</h2>
-              <p className={cn('text-[11px] sm:text-xs truncate', themeConfig.textMuted)}>
+              <h2 className="text-sm sm:text-base font-bold truncate leading-[1.6] py-0.5">
+                {copy.title}
+              </h2>
+              <p className={cn('text-[11px] sm:text-xs truncate leading-[1.6] py-0.5', themeConfig.textMuted)}>
                 {copy.subtitle}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-between sm:justify-end gap-1.5 flex-wrap">
             <button
               type="button"
               onClick={handleToggleVoiceTrain}
               className={cn(
-                'min-h-[44px] px-2.5 sm:px-3 flex items-center gap-1.5 border text-xs font-bold whitespace-nowrap transition-all',
+                'min-h-[40px] sm:min-h-[44px] px-2.5 sm:px-3 flex items-center gap-1.5 border text-xs font-bold whitespace-nowrap transition-all',
                 !isBrutal && 'rounded-xl',
                 voiceTrainEnabled
                   ? isCyber
@@ -1982,7 +2154,7 @@ export default function GeminiLiveStudio({
               type="button"
               onClick={() => setShowMistakeMemory((s) => !s)}
               className={cn(
-                'min-h-[44px] px-2.5 sm:px-3 flex items-center gap-1.5 border text-xs font-semibold whitespace-nowrap transition-all',
+                'min-h-[40px] sm:min-h-[44px] px-2.5 sm:px-3 flex items-center gap-1.5 border text-xs font-semibold whitespace-nowrap transition-all',
                 !isBrutal && 'rounded-xl',
                 showMistakeMemory
                   ? cn(themeConfig.accent, themeConfig.accentText)
@@ -2010,7 +2182,7 @@ export default function GeminiLiveStudio({
                 }
               }}
               className={cn(
-                'min-h-[44px] px-3 flex items-center gap-1.5 border text-xs font-semibold whitespace-nowrap transition-all',
+                'min-h-[40px] sm:min-h-[44px] px-3 flex items-center gap-1.5 border text-xs font-semibold whitespace-nowrap transition-all',
                 !isBrutal && 'rounded-xl',
                 showVoiceTrainer
                   ? cn(themeConfig.accent, themeConfig.accentText)
@@ -2027,7 +2199,7 @@ export default function GeminiLiveStudio({
               type="button"
               onClick={() => setShowOptions((s) => !s)}
               className={cn(
-                'min-h-[44px] px-3 flex items-center gap-1.5 border text-xs font-semibold whitespace-nowrap transition-all',
+                'min-h-[40px] sm:min-h-[44px] px-3 flex items-center gap-1.5 border text-xs font-semibold whitespace-nowrap transition-all',
                 !isBrutal && 'rounded-xl',
                 showOptions
                   ? cn(themeConfig.accent, themeConfig.accentText)
@@ -2038,7 +2210,9 @@ export default function GeminiLiveStudio({
               <SlidersHorizontal className="w-4 h-4 shrink-0" />
               <span className="hidden xs:inline">{copy.options}</span>
             </button>
+          </div>
 
+          <div className="order-2 sm:order-3 flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => onChangeWindowState('minimized')}
@@ -2077,7 +2251,7 @@ export default function GeminiLiveStudio({
         {/* Clean Unboxed Status + Active Voice + Waveform Strip */}
         <div
           className={cn(
-            'shrink-0 px-4 py-2.5 border-b flex items-center justify-between gap-3 text-xs',
+            'shrink-0 px-4 py-2 border-b flex items-center justify-between gap-3 text-xs',
             isCyber
               ? 'border-[#00f2ff]/20'
               : isBrutal
@@ -2085,7 +2259,7 @@ export default function GeminiLiveStudio({
                 : themeConfig.border
           )}
         >
-          <div className="flex items-center gap-2 min-w-0 truncate">
+          <div className="flex items-center gap-2 min-w-0">
             {connectionState === 'active' && (
               <span
                 className={cn(
@@ -2094,11 +2268,13 @@ export default function GeminiLiveStudio({
                 )}
               />
             )}
-            <span className="font-semibold shrink-0">{activeVoiceDisplayName}</span>
+            <span className="font-semibold shrink-0 leading-[1.65] py-0.5">
+              {activeVoiceDisplayName}
+            </span>
             <span aria-hidden="true" className={themeConfig.textMuted}>
               ·
             </span>
-            <span className={cn('truncate', themeConfig.textMuted)}>
+            <span className={cn('truncate leading-[1.65] py-0.5', themeConfig.textMuted)}>
               {connectionState === 'connecting'
                 ? copy.connecting
                 : connectionState === 'active'
