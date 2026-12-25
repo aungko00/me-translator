@@ -35,6 +35,7 @@ import {
   AudioWaveform,
   CheckCircle2,
   AlertCircle,
+  GripVertical,
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
 import { clsx, type ClassValue } from 'clsx'
@@ -117,6 +118,7 @@ interface PersistedLiveMemory {
 }
 
 const LIVE_MEMORY_STORAGE_KEY = 'me_translator_gemini4_live_memory_v1'
+const LIVE_MINIPOS_STORAGE_KEY = 'me_translator_gemini4_live_minipos_v1'
 const MAX_PERSISTED_TURNS = 40
 const MAX_TRAINING_VOICED_SEC = 24
 const VOICE_RMS_THRESHOLD = 0.025
@@ -429,6 +431,20 @@ export default function GeminiLiveStudio({
   const [draftInput, setDraftInput] = useState<string>('')
   const [draftOutput, setDraftOutput] = useState<string>('')
 
+  // Minimized floating bar drag position (freely draggable & clamped inside viewport)
+  const [miniPos, setMiniPos] = useState<{ x: number; y: number } | null>(null)
+  const [isDraggingMini, setIsDraggingMini] = useState<boolean>(false)
+  const miniBarRef = useRef<HTMLDivElement | null>(null)
+  const miniDragRef = useRef<{
+    pointerId: number
+    startX: number
+    startY: number
+    originX: number
+    originY: number
+    width: number
+    height: number
+  } | null>(null)
+
   // Refs for callbacks & timers
   const sessionIdRef = useRef<string | null>(null)
   const eventSourceRef = useRef<EventSource | null>(null)
@@ -650,6 +666,113 @@ export default function GeminiLiveStudio({
       cancelled = true
     }
   }, [windowState, geminiApiKey])
+
+  // Hydrate & clamp minimized bar saved position on mount / resize
+  const clampMiniPos = useCallback((x: number, y: number, width?: number, height?: number) => {
+    if (typeof window === 'undefined') return { x, y }
+    const rect = miniBarRef.current?.getBoundingClientRect()
+    const w = width ?? rect?.width ?? 300
+    const h = height ?? rect?.height ?? 64
+    const pad = 8
+    const maxX = Math.max(pad, window.innerWidth - w - pad)
+    const maxY = Math.max(pad, window.innerHeight - h - pad)
+    return {
+      x: Math.min(maxX, Math.max(pad, Math.round(x))),
+      y: Math.min(maxY, Math.max(pad, Math.round(y))),
+    }
+  }, [])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    try {
+      const rawPos = localStorage.getItem(LIVE_MINIPOS_STORAGE_KEY)
+      if (rawPos) {
+        const parsed = JSON.parse(rawPos) as { x?: unknown; y?: unknown }
+        if (typeof parsed.x === 'number' && typeof parsed.y === 'number' && Number.isFinite(parsed.x) && Number.isFinite(parsed.y)) {
+          setMiniPos(clampMiniPos(parsed.x, parsed.y))
+        }
+      }
+    } catch {
+      // ignore corrupted position
+    }
+  }, [clampMiniPos])
+
+  useEffect(() => {
+    if (windowState !== 'minimized' || typeof window === 'undefined') return
+    const handleResize = () => {
+      setMiniPos((curr) => (curr ? clampMiniPos(curr.x, curr.y) : curr))
+    }
+    handleResize()
+    window.addEventListener('resize', handleResize)
+    return () => window.removeEventListener('resize', handleResize)
+  }, [windowState, clampMiniPos])
+
+  const handleMiniPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const target = e.target as HTMLElement | null
+      if (target?.closest('button')) return
+      const bar = miniBarRef.current
+      if (!bar) return
+      const rect = bar.getBoundingClientRect()
+      miniDragRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        originX: rect.left,
+        originY: rect.top,
+        width: rect.width,
+        height: rect.height,
+      }
+      setIsDraggingMini(true)
+      setMiniPos(clampMiniPos(rect.left, rect.top, rect.width, rect.height))
+      try {
+        bar.setPointerCapture(e.pointerId)
+      } catch {
+        // ignore if unsupported
+      }
+    },
+    [clampMiniPos]
+  )
+
+  const handleMiniPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const drag = miniDragRef.current
+      if (!drag || e.pointerId !== drag.pointerId) return
+      const nextX = drag.originX + (e.clientX - drag.startX)
+      const nextY = drag.originY + (e.clientY - drag.startY)
+      setMiniPos(clampMiniPos(nextX, nextY, drag.width, drag.height))
+    },
+    [clampMiniPos]
+  )
+
+  const handleMiniPointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const drag = miniDragRef.current
+      if (!drag || e.pointerId !== drag.pointerId) return
+      const nextPos = clampMiniPos(
+        drag.originX + (e.clientX - drag.startX),
+        drag.originY + (e.clientY - drag.startY),
+        drag.width,
+        drag.height
+      )
+      miniDragRef.current = null
+      setIsDraggingMini(false)
+      setMiniPos(nextPos)
+      try {
+        miniBarRef.current?.releasePointerCapture(e.pointerId)
+      } catch {
+        // ignore
+      }
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(LIVE_MINIPOS_STORAGE_KEY, JSON.stringify(nextPos))
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+    },
+    [clampMiniPos]
+  )
 
   // Auto-scroll transcript feed
   useEffect(() => {
@@ -1935,20 +2058,39 @@ export default function GeminiLiveStudio({
 
   const hasSavedMemory = entries.length > 0
 
-  // Minimized floating mini bar
+  // Minimized floating mini bar (freely draggable via touch or mouse)
   if (windowState === 'minimized') {
     return (
       <motion.div
-        initial={{ opacity: 0, y: 16, scale: 0.96 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        exit={{ opacity: 0, y: 16, scale: 0.96 }}
+        ref={miniBarRef}
+        initial={{ opacity: 0, scale: 0.96 }}
+        animate={{ opacity: 1, scale: 1 }}
+        exit={{ opacity: 0, scale: 0.96 }}
+        onPointerDown={handleMiniPointerDown}
+        onPointerMove={handleMiniPointerMove}
+        onPointerUp={handleMiniPointerUp}
+        onPointerCancel={handleMiniPointerUp}
+        style={
+          miniPos
+            ? { left: `${miniPos.x}px`, top: `${miniPos.y}px`, right: 'auto', bottom: 'auto' }
+            : undefined
+        }
         className={cn(
-          'fixed bottom-24 right-3 sm:right-5 z-50 flex items-center gap-2 px-3 py-2 border transition-colors max-w-[calc(100vw-24px)]',
+          'fixed z-50 flex items-center gap-1.5 px-2.5 py-2 border max-w-[calc(100vw-16px)] select-none touch-none',
+          !miniPos && 'bottom-24 right-3 sm:right-5',
+          isDraggingMini ? 'cursor-grabbing' : 'cursor-grab',
           !isBrutal && 'rounded-2xl',
           surfacePanel
         )}
       >
-        <div className="flex items-center gap-2 min-w-0">
+        <div
+          className="flex items-center gap-1.5 min-w-0 flex-1"
+          title={isMy ? 'ဖိဆွဲ၍ ရွှေ့နိုင်သည်' : 'Drag to move'}
+        >
+          <GripVertical
+            className={cn('w-4 h-4 shrink-0 opacity-45', themeConfig.textMuted)}
+            aria-hidden="true"
+          />
           <div
             className={cn(
               'w-8 h-8 flex items-center justify-center shrink-0',
@@ -1979,7 +2121,10 @@ export default function GeminiLiveStudio({
           </div>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div
+          className="flex items-center gap-1 shrink-0"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
           {connectionState === 'active' ? (
             <>
               <button

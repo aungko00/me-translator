@@ -520,8 +520,11 @@ public class FloatingOverlayService extends Service {
                 PixelFormat.TRANSLUCENT
             );
             bubbleParams.gravity = Gravity.TOP | Gravity.START;
-            bubbleParams.x = dm.widthPixels - size - dp(12);
-            bubbleParams.y = Math.max(dp(90), dm.heightPixels / 4);
+            SharedPreferences posPrefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            int defaultX = dm.widthPixels - size - dp(12);
+            int defaultY = Math.max(dp(90), dm.heightPixels / 4);
+            bubbleParams.x = Math.max(0, Math.min(dm.widthPixels - size, posPrefs.getInt("bubbleX", defaultX)));
+            bubbleParams.y = Math.max(dp(24), Math.min(dm.heightPixels - size - dp(24), posPrefs.getInt("bubbleY", defaultY)));
         } else {
             bubbleParams.width = size;
             bubbleParams.height = size;
@@ -558,13 +561,12 @@ public class FloatingOverlayService extends Service {
                         if (!moved) {
                             showExpandedPanel();
                         } else {
-                            // Snap to left or right edge cleanly
-                            bubbleParams.x = (bubbleParams.x + size / 2) < (dm.widthPixels / 2)
-                                ? dp(10)
-                                : dm.widthPixels - size - dp(10);
-                            if (bubbleView != null && windowManager != null) {
-                                windowManager.updateViewLayout(bubbleView, bubbleParams);
-                            }
+                            // Keep minimized bubble wherever the user placed it and remember position
+                            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                                .edit()
+                                .putInt("bubbleX", bubbleParams.x)
+                                .putInt("bubbleY", bubbleParams.y)
+                                .apply();
                         }
                         return true;
                 }
@@ -1016,7 +1018,7 @@ public class FloatingOverlayService extends Service {
 
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         final String provider = prefs.getString("aiProvider", "gemini");
-        final String geminiModel = prefs.getString("geminiModel", "gemini-3.1-flash-lite");
+        final String geminiModel = prefs.getString("geminiModel", "gemini-3.5-flash-lite");
         final String groqModel = prefs.getString("groqModel", "openai/gpt-oss-120b");
         final String geminiKey = prefs.getString("geminiApiKey", "").trim();
         final String groqKey = prefs.getString("groqApiKey", "").trim();
@@ -1089,48 +1091,88 @@ public class FloatingOverlayService extends Service {
                         }
                     }
                 } else {
-                    String modelName = geminiModel.isEmpty() ? "gemini-3.1-flash-lite" : geminiModel;
-                    String endpoint = "https://generativelanguage.googleapis.com/v1beta/models/"
-                        + URLEncoder.encode(modelName, "UTF-8")
-                        + ":generateContent?key="
-                        + URLEncoder.encode(activeKey, "UTF-8");
-                    URL url = new URL(endpoint);
-                    conn = (HttpURLConnection) url.openConnection();
-                    conn.setRequestMethod("POST");
-                    conn.setConnectTimeout(20000);
-                    conn.setReadTimeout(45000);
-                    conn.setDoOutput(true);
-                    conn.setRequestProperty("Content-Type", "application/json");
-
-                    JSONObject payload = new JSONObject();
-                    payload.put("systemInstruction", new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", systemPrompt))));
-                    payload.put("contents", new JSONArray().put(
-                        new JSONObject().put("role", "user").put("parts", new JSONArray().put(new JSONObject().put("text", userPrompt)))
-                    ));
-
-                    try (OutputStream os = conn.getOutputStream()) {
-                        os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+                    String primaryModel = geminiModel.trim().isEmpty() || "gemini-3.1-flash-lite".equalsIgnoreCase(geminiModel.trim())
+                        ? "gemini-3.5-flash-lite"
+                        : geminiModel.trim();
+                    java.util.List<String> candidatesList = new java.util.ArrayList<>();
+                    candidatesList.add(primaryModel);
+                    String[] fallbacks = new String[]{"gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-helium"};
+                    for (String fb : fallbacks) {
+                        if (!candidatesList.contains(fb)) candidatesList.add(fb);
                     }
 
-                    int code = conn.getResponseCode();
-                    String bodyStr = readStream(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
-                    JSONObject respJson = new JSONObject(bodyStr.isEmpty() ? "{}" : bodyStr);
-                    if (code < 200 || code >= 300) {
-                        JSONObject errObj = respJson.optJSONObject("error");
-                        error = errObj != null ? errObj.optString("message", "Gemini error (" + code + ")") : ("Gemini error (" + code + ")");
-                    } else {
-                        JSONArray candidates = respJson.optJSONArray("candidates");
-                        if (candidates != null && candidates.length() > 0) {
-                            JSONObject content = candidates.getJSONObject(0).optJSONObject("content");
-                            JSONArray parts = content != null ? content.optJSONArray("parts") : null;
-                            if (parts != null) {
-                                StringBuilder sb = new StringBuilder();
-                                for (int i = 0; i < parts.length(); i++) {
-                                    sb.append(parts.getJSONObject(i).optString("text", ""));
+                    for (String modelName : candidatesList) {
+                        boolean tryWithoutThinking = false;
+                        for (int attempt = 0; attempt < 2; attempt++) {
+                            HttpURLConnection gConn = null;
+                            try {
+                                String endpoint = "https://generativelanguage.googleapis.com/v1beta/models/"
+                                    + URLEncoder.encode(modelName, "UTF-8")
+                                    + ":generateContent?key="
+                                    + URLEncoder.encode(activeKey, "UTF-8");
+                                URL url = new URL(endpoint);
+                                gConn = (HttpURLConnection) url.openConnection();
+                                gConn.setRequestMethod("POST");
+                                gConn.setConnectTimeout(10000);
+                                gConn.setReadTimeout(15000);
+                                gConn.setDoOutput(true);
+                                gConn.setRequestProperty("Content-Type", "application/json");
+
+                                JSONObject payload = new JSONObject();
+                                payload.put("systemInstruction", new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", systemPrompt))));
+                                payload.put("contents", new JSONArray().put(
+                                    new JSONObject().put("role", "user").put("parts", new JSONArray().put(new JSONObject().put("text", userPrompt)))
+                                ));
+                                if (!tryWithoutThinking) {
+                                    String level = ("gemini-helium".equals(modelName) || "gemini-3.5-flash-lite".equals(modelName)) ? "MINIMAL" : "LOW";
+                                    payload.put("generationConfig", new JSONObject().put("thinkingConfig", new JSONObject().put("thinkingLevel", level)));
                                 }
-                                result = sb.toString().trim();
+
+                                try (OutputStream os = gConn.getOutputStream()) {
+                                    os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+                                }
+
+                                int code = gConn.getResponseCode();
+                                String bodyStr = readStream(code >= 200 && code < 300 ? gConn.getInputStream() : gConn.getErrorStream());
+                                JSONObject respJson = new JSONObject(bodyStr.isEmpty() ? "{}" : bodyStr);
+                                if (code < 200 || code >= 300) {
+                                    JSONObject errObj = respJson.optJSONObject("error");
+                                    String msg = errObj != null ? errObj.optString("message", "Gemini error (" + code + ")") : ("Gemini error (" + code + ")");
+                                    String lower = msg.toLowerCase();
+                                    if (code == 400 && !tryWithoutThinking && lower.contains("thinking")) {
+                                        tryWithoutThinking = true;
+                                        continue;
+                                    }
+                                    error = msg;
+                                    if (code == 401 || code == 403 || lower.contains("api_key_invalid") || lower.contains("invalid api key")) {
+                                        break;
+                                    }
+                                    break;
+                                } else {
+                                    JSONArray candidates = respJson.optJSONArray("candidates");
+                                    if (candidates != null && candidates.length() > 0) {
+                                        JSONObject content = candidates.getJSONObject(0).optJSONObject("content");
+                                        JSONArray parts = content != null ? content.optJSONArray("parts") : null;
+                                        if (parts != null) {
+                                            StringBuilder sb = new StringBuilder();
+                                            for (int i = 0; i < parts.length(); i++) {
+                                                sb.append(parts.getJSONObject(i).optString("text", ""));
+                                            }
+                                            result = sb.toString().trim();
+                                        }
+                                    }
+                                    error = null;
+                                    break;
+                                }
+                            } catch (Exception ex) {
+                                error = ex.getMessage() != null ? ex.getMessage() : "Network error";
+                                break;
+                            } finally {
+                                if (gConn != null) gConn.disconnect();
                             }
                         }
+                        if (result != null && !result.isEmpty()) break;
+                        if (error != null && (error.toLowerCase().contains("api_key_invalid") || error.toLowerCase().contains("invalid api key"))) break;
                     }
                 }
             } catch (Exception e) {
@@ -1293,7 +1335,7 @@ public class AppInstallerPlugin extends Plugin {
         SharedPreferences prefs = getContext().getSharedPreferences(FloatingOverlayService.PREFS_NAME, Context.MODE_PRIVATE);
         SharedPreferences.Editor editor = prefs.edit();
         editor.putString("aiProvider", call.getString("aiProvider", "gemini"));
-        editor.putString("geminiModel", call.getString("geminiModel", "gemini-3.1-flash-lite"));
+        editor.putString("geminiModel", call.getString("geminiModel", "gemini-3.5-flash-lite"));
         editor.putString("groqModel", call.getString("groqModel", "openai/gpt-oss-120b"));
         editor.putString("geminiApiKey", call.getString("geminiApiKey", ""));
         editor.putString("groqApiKey", call.getString("groqApiKey", ""));

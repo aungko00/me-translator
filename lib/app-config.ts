@@ -5,13 +5,15 @@ export const DEFAULT_GITHUB_REPO = 'aungko00/me-translator';
 export const RELEASE_HISTORY = [
   {
     version: '1.1.23',
-    titleEn: 'Bug Fixes',
-    titleMy: 'Bug ပြင်ဆင်ချက်',
+    titleEn: 'Popup Window Upgrade & Speed Improvements',
+    titleMy: 'Popup Window အဆင့်မြှင့်တင်မှုနှင့် အမြန်နှုန်းပြင်ဆင်ချက်',
     notesEn: [
-      'Fixed minor bugs.',
+      'Upgraded popup windows so you can freely drag and move them anywhere.',
+      'Testing and improving slow text output speed.',
     ],
     notesMy: [
-      'Bug အနည်းငယ် ပြင်ဆင်ထားပါသည်။',
+      'Popup window များကို စိတ်ကြိုက်ရွှေ့လို့ရအောင် အဆင့်မြှင့်တင်ထားပါသည်။',
+      'စာသား output ထွက်နေတာ ကြာနေတဲ့ ပြဿနာကို စမ်းသပ်ပြုပြင်နေပါသည်။',
     ],
   },
   {
@@ -112,4 +114,4 @@ export const RELEASE_HISTORY = [
 ];
 
 export const RELEASE_WHATS_NEW =
-  'Bug အနည်းငယ် ပြင်ဆင်ထားပါသည်။';
+  'Popup window များကို စိတ်ကြိုက်ရွှေ့လို့ရအောင် အဆင့်မြှင့်တင်ထားပါသည်။ စာသား output ထွက်နေတာ ကြာနေတဲ့ ပြဿနာကို စမ်းသပ်ပြုပြင်နေပါသည်။';

@@ -1,5 +1,11 @@
 import { GoogleGenAI } from '@google/genai';
 import { NextRequest, NextResponse } from 'next/server';
+import {
+  buildGeminiTranslationCandidates,
+  isRetryableGeminiModelError,
+  isThinkingConfigRejectedError,
+  resolveGeminiThinkingLevel,
+} from '@/lib/gemini-models';
 
 export async function POST(req: NextRequest) {
   try {
@@ -108,12 +114,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const geminiModel =
-      model && typeof model === 'string' && model.trim().length > 0
-        ? model.trim()
-        : 'gemini-3.1-flash-lite';
+    const candidateModels = buildGeminiTranslationCandidates(
+      typeof model === 'string' ? model : undefined
+    );
 
-    const ai = new GoogleGenAI({ 
+    const ai = new GoogleGenAI({
       apiKey,
       httpOptions: {
         headers: {
@@ -122,28 +127,76 @@ export async function POST(req: NextRequest) {
       }
     });
 
-    const response = await ai.models.generateContent({
-      model: geminiModel,
-      contents: userPrompt,
-      config: {
-        systemInstruction: systemPrompt,
-      },
-    });
+    const GEMINI_ATTEMPT_TIMEOUT_MS = 15000;
+    const runAttempt = async (candidateModel: string, useThinking: boolean) => {
+      const thinkingLevel = useThinking ? resolveGeminiThinkingLevel(candidateModel) : undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Gemini translation timed out')), GEMINI_ATTEMPT_TIMEOUT_MS);
+        });
+        const requestPromise = ai.interactions.create({
+          model: candidateModel,
+          input: userPrompt,
+          system_instruction: systemPrompt,
+          ...(thinkingLevel
+            ? { generation_config: { thinking_level: thinkingLevel } }
+            : {}),
+          store: false,
+        });
+        return await Promise.race([requestPromise, timeoutPromise]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
 
-    if (!response.text) {
-      return NextResponse.json({ error: 'EMPTY_RESPONSE' }, { status: 502 });
+    let lastError: any = null;
+    for (const candidateModel of candidateModels) {
+      try {
+        let interaction: any;
+        try {
+          interaction = await runAttempt(candidateModel, true);
+        } catch (firstErr: any) {
+          const firstMsg = String(firstErr?.message || firstErr || '');
+          const firstStatus = typeof firstErr?.status === 'number' ? firstErr.status : 500;
+          if (isThinkingConfigRejectedError(firstStatus, firstMsg)) {
+            interaction = await runAttempt(candidateModel, false);
+          } else {
+            throw firstErr;
+          }
+        }
+
+        const outputText = interaction.output_text?.trim();
+        if (outputText) {
+          return NextResponse.json({
+            text: outputText,
+            modelUsed: candidateModel,
+          });
+        }
+        lastError = new Error('EMPTY_RESPONSE');
+      } catch (err: any) {
+        lastError = err;
+        const msg = String(err?.message || err || '');
+        const status = typeof err?.status === 'number' ? err.status : 500;
+        if (!isRetryableGeminiModelError(status, msg)) {
+          throw err;
+        }
+      }
     }
 
-    return NextResponse.json({ text: response.text });
+    if (lastError && String(lastError?.message || '') === 'EMPTY_RESPONSE') {
+      return NextResponse.json({ error: 'EMPTY_RESPONSE' }, { status: 502 });
+    }
+    throw lastError || new Error('Translation failed');
   } catch (error: any) {
     console.error('Translation API error:', error);
     const message = String(error?.message || error || 'Translation failed');
     const status = typeof error?.status === 'number' ? error.status : 500;
-    return NextResponse.json({ 
-      error: message, 
+    return NextResponse.json({
+      error: message,
       code: error?.code || (status === 429 ? 'RESOURCE_EXHAUSTED' : 'INTERNAL_ERROR'),
       details: message,
-      status 
+      status
     }, { status });
   }
 }

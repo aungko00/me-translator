@@ -110,14 +110,18 @@ export async function POST(req: NextRequest) {
       `5. ${feedbackLangNote} Explain briefly what sounded off in "issueDetail" and give 1 concrete mouth/tongue/tone fix in "coachingTip".`,
     ].join('\n');
 
-    const candidateModels = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'] as const;
+    const candidateModels = [
+      { name: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' as const },
+      { name: 'gemini-4-hydrogen', thinkingLevel: 'low' as const },
+      { name: 'gemini-helium', thinkingLevel: 'minimal' as const },
+    ] as const;
     let interaction: any = null;
     let lastErr: any = null;
 
-    for (const modelName of candidateModels) {
+    for (const candidate of candidateModels) {
       try {
         interaction = await ai.interactions.create({
-          model: modelName,
+          model: candidate.name,
           input: [
             {
               type: 'audio',
@@ -129,9 +133,7 @@ export async function POST(req: NextRequest) {
               text: evalPrompt,
             },
           ],
-          ...(modelName === 'gemini-4-hydrogen'
-            ? { generation_config: { thinking_level: 'high' as const } }
-            : {}),
+          generation_config: { thinking_level: candidate.thinkingLevel },
           response_format: {
             type: 'text',
             mime_type: 'application/json',
@@ -146,6 +148,8 @@ export async function POST(req: NextRequest) {
         const isTransient =
           msg.includes('503') ||
           msg.includes('429') ||
+          msg.includes('404') ||
+          msg.includes('not found') ||
           msg.includes('rate limit') ||
           msg.includes('quota') ||
           msg.includes('resource_exhausted') ||

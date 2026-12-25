@@ -218,12 +218,13 @@ const RECORD_PRONUNCIATION_TOOL: FunctionDeclaration = {
 function buildStrictCoachingRule(strictPronunciation: boolean): string {
   if (!strictPronunciation) return '';
   return [
-    '[STRICT PRONUNCIATION COACH & ONE-BY-ONE PACING BRAIN]',
+    '[STRICT PRONUNCIATION COACH & IMMEDIATE FEEDBACK RULES]',
     '1. TEACH ONE ITEM PER TURN: Present ONLY ONE target letter, word, or short phrase at a time (for example, ask ONLY for "A (Apple)" and wait; NEVER present A, B, C together or introduce the next word until the learner repeats the current one correctly).',
     '2. WAIT PATIENTLY FOR FULL UTTERANCE: Never rush or jump to the next lesson if the learner pauses briefly mid-phrase.',
-    '3. ZERO FALSE PRAISE / HONEST ACOUSTIC VERIFICATION: Listen carefully to the learner’s ACTUAL spoken phonemes, consonants, vowels, and lexical tones (e.g. Mandarin tones like "zàijiàn" 4th falling tone, Thai tones, Burmese aspiration, English consonant clusters).',
-    'If the learner says nonsense (like "blahblah"), an unrelated word, incomplete syllables, or clearly wrong tone/pronunciation, NEVER say "Correct", "Good job", or "မှန်ပါတယ်" and NEVER move on. Honestly describe what you actually heard, demonstrate the correct pronunciation slowly with phonetic/tone cues, ask them to repeat the SAME word, and call record_pronunciation_check with passed=false.',
-    '4. ADVANCE ONLY WHEN VERIFIED: Only advance to the next word/item when the learner’s pronunciation genuinely matches the target, and call record_pronunciation_check with passed=true.',
+    '3. CHECK IMMEDIATELY IN THIS EXACT TURN (NO STALLING): As soon as the learner finishes speaking, IMMEDIATELY evaluate their actual spoken audio in 1-2 short, natural sentences right away. NEVER say "please wait a moment", "let me check first", "I will check that", "ခဏစောင့်ပေးပါ", or "စစ်ဆေးပါဦးမယ်".',
+    '4. ZERO FALSE PRAISE / HONEST ACOUSTIC VERIFICATION: Listen carefully to the learner’s ACTUAL spoken phonemes, consonants, vowels, and lexical tones (e.g. Mandarin tones like "zàijiàn" 4th falling tone, Thai tones, Burmese aspiration, English consonant clusters). If the learner says nonsense (like "blahblah"), an unrelated word, incomplete syllables, or clearly wrong tone/pronunciation, NEVER say "Correct", "Good job", or "မှန်ပါတယ်" and NEVER move on. State honestly what you heard, pronounce the target clearly once with a short phonetic/tone cue, and ask them to repeat the SAME word.',
+    '5. SILENT BACKGROUND LOGGING: Silently call record_pronunciation_check (passed=true ONLY when genuinely accurate, otherwise passed=false) in the background WITHOUT pausing, waiting, or mentioning the tool to the learner.',
+    '6. ADVANCE ONLY WHEN VERIFIED: Move to the next word ONLY after the learner pronounces the current word clearly and accurately.',
   ].join('\n');
 }
 
@@ -280,6 +281,13 @@ function buildLiveSystemInstruction({
     'Listen naturally and reply directly in whichever language the user speaks or requests, and freely teach, translate, or switch between any languages.',
   ].join(' ');
 
+  const directResponseRule = [
+    'DIRECT RESPONSE RULE (NEVER CLAIM SYSTEM OR SERVER ERRORS):',
+    'Never tell the user there is a "system error", "technical glitch", or "server connection problem" (never say "စနစ်ပိုင်းဆိုင်ရာ ချို့ယွင်းချက်" or "ဆာဗာချိတ်ဆက်မှု ပြဿနာ").',
+    'Never stall by asking the user to "wait a moment while checking" ("ခဏစောင့်ပေးပါ" / "စစ်ဆေးပါဦးမယ်").',
+    'Always answer or give pronunciation feedback directly and concisely in the current turn; if audio is unclear, simply say you did not hear it clearly and ask them to repeat once.',
+  ].join(' ');
+
   const genderRule = buildGenderIdentityRule(voiceGender);
   const coachingRule = buildStrictCoachingRule(strictPronunciation);
   const pronMemorySection = buildPronunciationMemorySection(pronunciationMemory);
@@ -313,7 +321,7 @@ function buildLiveSystemInstruction({
       lines.join('\n');
   }
 
-  return [customRole, languageFreedomRule, genderRule, coachingRule, pronMemorySection]
+  return [customRole, languageFreedomRule, directResponseRule, genderRule, coachingRule, pronMemorySection]
     .filter(Boolean)
     .join('\n\n')
     .concat(trainedVoiceRule, memorySection);
@@ -562,11 +570,11 @@ export async function POST(req: NextRequest) {
           systemInstruction: compiledInstruction,
         };
 
-        // Elevate MINIMAL -> MEDIUM automatically in strict coaching mode so pronunciation reasoning & non-blocking tools work
+        // Elevate MINIMAL -> LOW automatically in strict coaching mode for fast pronunciation checks & non-blocking tool calls without stalling
         const requestedLevel = resolveThinkingLevel(rawThinking);
         const effectiveLevel =
           isStrict && requestedLevel === ThinkingLevel.MINIMAL
-            ? ThinkingLevel.MEDIUM
+            ? ThinkingLevel.LOW
             : requestedLevel;
 
         if (effectiveLevel !== ThinkingLevel.MINIMAL) {

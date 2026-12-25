@@ -21,6 +21,7 @@ import {
   Zap,
   PictureInPicture2,
   Shield,
+  GripVertical,
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
 import ReactMarkdown from 'react-markdown'
@@ -28,6 +29,14 @@ import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
 import { readClipboardText } from '@/lib/clipboard'
 import { isRunningInsideCapacitor } from '@/lib/app-update'
+import {
+  buildGeminiTranslationCandidates,
+  isRetryableGeminiModelError,
+  isThinkingConfigRejectedError,
+  resolveRestGeminiThinkingConfig,
+} from '@/lib/gemini-models'
+
+const FLOATING_MINIPOS_STORAGE_KEY = 'me_translator_floating_minipos_v1'
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -282,11 +291,133 @@ export default function FloatingTranslatorWindow({
   const [copiedOutput, setCopiedOutput] = useState(false)
   const [supportsPip, setSupportsPip] = useState(false)
   const [isCapacitorNative, setIsCapacitorNative] = useState(false)
+  const [miniPos, setMiniPos] = useState<{ x: number; y: number } | null>(null)
+  const [isDraggingMini, setIsDraggingMini] = useState(false)
 
   const langMenuRef = useRef<HTMLDivElement | null>(null)
   const recognitionRef = useRef<any>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const pipWindowRef = useRef<Window | null>(null)
+  const miniBarRef = useRef<HTMLDivElement | null>(null)
+  const miniDragRef = useRef<{
+    pointerId: number
+    startX: number
+    startY: number
+    originX: number
+    originY: number
+    width: number
+    height: number
+  } | null>(null)
+
+  const clampMiniPos = useCallback((x: number, y: number, w?: number, h?: number) => {
+    if (typeof window === 'undefined') return { x, y }
+    const pad = 8
+    const width = w ?? miniBarRef.current?.offsetWidth ?? 260
+    const height = h ?? miniBarRef.current?.offsetHeight ?? 62
+    const maxX = Math.max(pad, window.innerWidth - width - pad)
+    const maxY = Math.max(pad, window.innerHeight - height - pad)
+    return {
+      x: Math.min(maxX, Math.max(pad, Math.round(x))),
+      y: Math.min(maxY, Math.max(pad, Math.round(y))),
+    }
+  }, [])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    try {
+      const raw = localStorage.getItem(FLOATING_MINIPOS_STORAGE_KEY)
+      if (raw) {
+        const parsed = JSON.parse(raw) as { x?: unknown; y?: unknown }
+        if (
+          typeof parsed.x === 'number' &&
+          typeof parsed.y === 'number' &&
+          Number.isFinite(parsed.x) &&
+          Number.isFinite(parsed.y)
+        ) {
+          setMiniPos(clampMiniPos(parsed.x, parsed.y))
+        }
+      }
+    } catch {
+      // ignore corrupted position
+    }
+  }, [clampMiniPos])
+
+  useEffect(() => {
+    if (mode !== 'minimized' || typeof window === 'undefined') return
+    const handleResize = () => {
+      setMiniPos((curr) => (curr ? clampMiniPos(curr.x, curr.y) : curr))
+    }
+    handleResize()
+    window.addEventListener('resize', handleResize)
+    return () => window.removeEventListener('resize', handleResize)
+  }, [mode, clampMiniPos])
+
+  const handleMiniPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const target = e.target as HTMLElement | null
+      if (target?.closest('button')) return
+      const bar = miniBarRef.current
+      if (!bar) return
+      const rect = bar.getBoundingClientRect()
+      miniDragRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        originX: rect.left,
+        originY: rect.top,
+        width: rect.width,
+        height: rect.height,
+      }
+      setIsDraggingMini(true)
+      setMiniPos(clampMiniPos(rect.left, rect.top, rect.width, rect.height))
+      try {
+        bar.setPointerCapture(e.pointerId)
+      } catch {
+        // ignore
+      }
+    },
+    [clampMiniPos]
+  )
+
+  const handleMiniPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const drag = miniDragRef.current
+      if (!drag || e.pointerId !== drag.pointerId) return
+      const nextX = drag.originX + (e.clientX - drag.startX)
+      const nextY = drag.originY + (e.clientY - drag.startY)
+      setMiniPos(clampMiniPos(nextX, nextY, drag.width, drag.height))
+    },
+    [clampMiniPos]
+  )
+
+  const handleMiniPointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const drag = miniDragRef.current
+      if (!drag || e.pointerId !== drag.pointerId) return
+      const nextPos = clampMiniPos(
+        drag.originX + (e.clientX - drag.startX),
+        drag.originY + (e.clientY - drag.startY),
+        drag.width,
+        drag.height
+      )
+      miniDragRef.current = null
+      setIsDraggingMini(false)
+      setMiniPos(nextPos)
+      try {
+        miniBarRef.current?.releasePointerCapture(e.pointerId)
+      } catch {
+        // ignore
+      }
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(FLOATING_MINIPOS_STORAGE_KEY, JSON.stringify(nextPos))
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [clampMiniPos]
+  )
 
   useEffect(() => {
     setIsCapacitorNative(isRunningInsideCapacitor())
@@ -524,29 +655,80 @@ export default function FloatingTranslatorWindow({
           return out ? { text: out } : { error: 'Empty response from Groq', status: 502 }
         }
 
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-          activeModel || 'gemini-3.1-flash-lite'
-        )}:generateContent?key=${encodeURIComponent(trimmedKey)}`
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-          }),
-        })
-        const data = await res.json().catch(() => ({}))
-        if (!res.ok) {
-          return {
-            error: data?.error?.message || `Gemini API error (${res.status})`,
-            status: res.status,
+        const candidates = buildGeminiTranslationCandidates(activeModel)
+        let lastError = 'Gemini translation failed'
+        let lastStatus = 500
+
+        for (const candidateModel of candidates) {
+          const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+            candidateModel
+          )}:generateContent?key=${encodeURIComponent(trimmedKey)}`
+          const restThinking = resolveRestGeminiThinkingConfig(candidateModel)
+
+          const sendAttempt = async (includeThinking: boolean) => {
+            const controller = new AbortController()
+            const timer = setTimeout(() => controller.abort(), 15000)
+            try {
+              const payload: Record<string, any> = {
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+              }
+              if (includeThinking && restThinking) {
+                payload.generationConfig = { thinkingConfig: restThinking }
+              }
+              const res = await fetch(endpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+                signal: controller.signal,
+              })
+              const data = await res.json().catch(() => ({}))
+              return { res, data }
+            } finally {
+              clearTimeout(timer)
+            }
+          }
+
+          try {
+            let { res, data } = await sendAttempt(true)
+            if (!res.ok) {
+              const firstMsg = String(data?.error?.message || `Gemini API error (${res.status})`)
+              if (isThinkingConfigRejectedError(res.status, firstMsg)) {
+                const retry = await sendAttempt(false)
+                res = retry.res
+                data = retry.data
+              }
+            }
+            if (!res.ok) {
+              const msg = String(data?.error?.message || `Gemini API error (${res.status})`)
+              lastError = msg
+              lastStatus = res.status
+              if (!isRetryableGeminiModelError(res.status, msg)) {
+                return { error: msg, status: res.status }
+              }
+              continue
+            }
+            const out = data?.candidates?.[0]?.content?.parts
+              ?.map((p: any) => p?.text || '')
+              .join('')
+              .trim()
+            if (out) {
+              return { text: out }
+            }
+            lastError = 'Empty response from Gemini'
+            lastStatus = 502
+          } catch (err: any) {
+            lastError = String(
+              err?.name === 'AbortError'
+                ? 'Gemini translation timed out'
+                : err?.message || err || 'Network error'
+            )
+            lastStatus = 504
+            continue
           }
         }
-        const out = data?.candidates?.[0]?.content?.parts
-          ?.map((p: any) => p?.text || '')
-          .join('')
-          .trim()
-        return out ? { text: out } : { error: 'Empty response from Gemini', status: 502 }
+
+        return { error: lastError, status: lastStatus }
       }
 
       const executeRequest = async (): Promise<{ text?: string; error?: string; status?: number }> => {
@@ -907,6 +1089,102 @@ export default function FloatingTranslatorWindow({
         )}
       </AnimatePresence>
 
+      {/* Minimized Freely Draggable Quick Translator Popup Bar */}
+      <AnimatePresence>
+        {mode === 'minimized' && (
+          <motion.div
+            key="quick-translate-minimized"
+            ref={miniBarRef}
+            initial={{ opacity: 0, scale: 0.94 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.94 }}
+            transition={{ duration: 0.16 }}
+            onPointerDown={handleMiniPointerDown}
+            onPointerMove={handleMiniPointerMove}
+            onPointerUp={handleMiniPointerUp}
+            onPointerCancel={handleMiniPointerUp}
+            style={
+              miniPos
+                ? { left: `${miniPos.x}px`, top: `${miniPos.y}px`, right: 'auto', bottom: 'auto' }
+                : undefined
+            }
+            className={cn(
+              'fixed z-50 flex items-center gap-1.5 px-2.5 py-2 border max-w-[calc(100vw-16px)] select-none touch-none rounded-2xl',
+              !miniPos && 'bottom-24 left-3 sm:left-5',
+              isDraggingMini ? 'cursor-grabbing' : 'cursor-grab',
+              windowShellClasses
+            )}
+          >
+            <div
+              className="flex items-center gap-1.5 min-w-0 flex-1"
+              title={appLang === 'my' ? 'ဖိဆွဲ၍ ရွှေ့နိုင်သည်' : 'Drag to move'}
+            >
+              <GripVertical className="w-4 h-4 shrink-0 opacity-45" aria-hidden="true" />
+              <div
+                className={cn(
+                  'w-8 h-8 rounded-xl flex items-center justify-center shrink-0',
+                  isCyber
+                    ? 'bg-[#00f2ff]/15 text-[#00f2ff]'
+                    : isBrutal
+                      ? 'bg-black text-white rounded-none'
+                      : cn(themeConfig.accent, themeConfig.accentText)
+                )}
+              >
+                <Languages className="w-4 h-4" />
+              </div>
+              <div className="min-w-0 pr-1 max-w-[160px]">
+                <div className="text-xs font-bold truncate leading-[1.6] py-0.5">
+                  {copy.title}
+                </div>
+                <div className="text-[11px] opacity-70 truncate leading-[1.6] py-0.5">
+                  {isTranslating
+                    ? copy.translatingBtn
+                    : outputText
+                      ? outputText.replace(/\s+/g, ' ').slice(0, 28)
+                      : `${selectedSourceMeta?.code || sourceLang} → ${selectedTargetMeta?.code || targetLang}`}
+                </div>
+              </div>
+            </div>
+
+            <div
+              className="flex items-center gap-1 shrink-0"
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => onChangeMode('open')}
+                title={copy.restore}
+                aria-label={copy.restore}
+                className={cn(
+                  'min-w-[40px] min-h-[40px] rounded-xl border flex items-center justify-center transition-all',
+                  themeHover.icon,
+                  cardSurfaceClasses
+                )}
+              >
+                <Maximize2 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeMode('closed')}
+                title={copy.close}
+                aria-label={copy.close}
+                className={cn(
+                  'min-w-[40px] min-h-[40px] rounded-xl border flex items-center justify-center transition-all',
+                  themeHover.icon,
+                  isBrutal
+                    ? 'bg-[#ff3e00] text-white border-black rounded-none'
+                    : themeConfig.isDark
+                      ? 'border-white/15 text-gray-300 hover:bg-red-500/20 hover:text-red-300'
+                      : 'border-gray-200 text-gray-700 hover:bg-red-50 hover:text-red-600'
+                )}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Open / Maximized Floating Quick Translator Window */}
       <AnimatePresence>
         {(mode === 'open' || mode === 'maximized') && (
@@ -1012,7 +1290,7 @@ export default function FloatingTranslatorWindow({
 
                   <button
                     type="button"
-                    onClick={() => onChangeMode('closed')}
+                    onClick={() => onChangeMode('minimized')}
                     title={copy.minimize}
                     aria-label={copy.minimize}
                     className={cn(

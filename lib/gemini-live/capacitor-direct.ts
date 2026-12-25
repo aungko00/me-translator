@@ -419,7 +419,7 @@ export class CapacitorLiveSessionClient {
     const requestedLevel = resolveThinkingLevel(params.thinkingLevel)
     const effectiveLevel =
       isStrict && requestedLevel === ThinkingLevel.MINIMAL
-        ? ThinkingLevel.MEDIUM
+        ? ThinkingLevel.LOW
         : requestedLevel
 
     if (effectiveLevel !== ThinkingLevel.MINIMAL) {
@@ -633,21 +633,23 @@ export async function checkPronunciationDirect({
     ],
   }
 
-  const candidateModels = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'] as const
+  const candidateModels = [
+    { name: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' as const },
+    { name: 'gemini-4-hydrogen', thinkingLevel: 'low' as const },
+    { name: 'gemini-helium', thinkingLevel: 'minimal' as const },
+  ] as const
   let interaction: any = null
   let lastErr: unknown = null
 
-  for (const modelName of candidateModels) {
+  for (const candidate of candidateModels) {
     try {
       interaction = await ai.interactions.create({
-        model: modelName,
+        model: candidate.name,
         input: [
           { type: 'audio', data: audioBase64, mime_type: 'audio/wav' },
           { type: 'text', text: evalPrompt },
         ],
-        ...(modelName === 'gemini-4-hydrogen'
-          ? { generation_config: { thinking_level: 'high' as const } }
-          : {}),
+        generation_config: { thinking_level: candidate.thinkingLevel },
         response_format: {
           type: 'text',
           mime_type: 'application/json',
@@ -658,7 +660,10 @@ export async function checkPronunciationDirect({
       break
     } catch (err) {
       lastErr = err
-      if (!isTransientSdkError(err)) throw err
+      const msg = String((err as any)?.message || err || '').toLowerCase()
+      if (!isTransientSdkError(err) && !msg.includes('404') && !msg.includes('not found')) {
+        throw err
+      }
     }
   }
 

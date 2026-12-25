@@ -33,6 +33,16 @@ import GeminiLiveStudio, {
 } from '@/components/GeminiLiveStudio'
 import { APP_LANGUAGE_OPTIONS, getAppLanguageOption } from '@/lib/languages'
 import { trackTranslationCompleted } from '@/lib/analytics'
+import {
+  DEFAULT_GEMINI_MODEL,
+  PAID_ONLY_GEMINI_MODELS,
+  buildGeminiTranslationCandidates,
+  isLegacyGeminiModelId,
+  isRetryableGeminiModelError,
+  isThinkingConfigRejectedError,
+  normalizeGeminiModelId,
+  resolveRestGeminiThinkingConfig,
+} from '@/lib/gemini-models'
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -436,32 +446,39 @@ export interface ModelOption {
 
 export const GEMINI_MODELS: ModelOption[] = [
   {
-    id: 'gemini-3.1-flash-lite',
-    name: 'Gemini 3.1 Flash Lite',
-    badge: 'Recommended',
-    description: 'Latency အနည်းဆုံးနှင့် အမြန်ဆုံး ဘာသာပြန် Google AI model (Default)',
-    descriptionEn: 'Ultra-low latency lightweight Google AI translation model (Default)',
+    id: 'gemini-3.5-flash-lite',
+    name: 'Gemini 3.5 Flash Lite',
+    badge: 'Recommended · Ultra Fast',
+    description: 'အမြန်ဆုံးနှင့် တိကျသော Default ဘာသာပြန် model (~1 စက္ကန့်အတွင်း ရလဒ်ထွက်, Free Tier ရ)',
+    descriptionEn: 'Fastest recommended default translation model (~1s response, free tier friendly)',
   },
   {
-    id: 'gemini-3.8-flash',
-    name: 'Gemini 3.8 Flash',
-    badge: 'Fast Flagship',
-    description: 'အလွန်မြန်ဆန်ပြီး ဘာသာပြန်တိကျမှု ကောင်းမွန်သော Google AI model',
-    descriptionEn: 'High-speed flagship Google AI translation model with optimal accuracy',
+    id: 'gemini-helium',
+    name: 'Gemini Helium',
+    badge: 'New · Deep',
+    description: 'Google ၏ အသစ်ထွက် reasoning model (နက်နဲသည့်ဘာသာပြန်အတွက်, အချိန်ပိုကြာနိုင်သည်)',
+    descriptionEn: 'Google’s newest deep-reasoning model (more thorough, slower per turn)',
+  },
+  {
+    id: 'gemini-4-hydrogen',
+    name: 'Gemini 4 Hydrogen',
+    badge: 'Balanced',
+    description: 'သဘာဝကျပြီး တိကျသော ဘာသာပြန်မှုနှင့် မျှတသောအမြန်နှုန်း (Free Tier ရ)',
+    descriptionEn: 'Balanced reasoning and natural multi-lingual translation',
   },
   {
     id: 'gemini-4-argon',
     name: 'Gemini 4 Argon',
-    badge: 'Pro Reasoning',
-    description: 'ရှုပ်ထွေးသော စာကြောင်းများနှင့် စာပေဆန်သော ဘာသာပြန်များအတွက်',
-    descriptionEn: 'Advanced linguistic reasoning for literary and complex translations',
+    badge: 'Paid · Pro',
+    description: 'စာပေဆန်သောနှင့် ရှုပ်ထွေးသည့် ဘာသာပြန်များအတွက် (Paid API Key လိုအပ်)',
+    descriptionEn: 'Advanced literary reasoning (Requires paid API key)',
   },
   {
     id: 'gemini-4-carbon',
     name: 'Gemini 4 Carbon',
-    badge: 'Recommended (Live)',
-    description: 'Gemini 4 Live နှင့် အနက်နဲဆုံး အဓိပ္ပာယ်ဖော်ထုတ်မှုများအတွက် အကြံပြုထားသော Google AI model',
-    descriptionEn: 'Recommended for Gemini 4 Live & deep contextual multi-lingual reasoning',
+    badge: 'Paid · Deep',
+    description: 'အနက်နဲဆုံး အဓိပ္ပာယ်ဖော်ထုတ်မှုအတွက် (Paid API Key လိုအပ်)',
+    descriptionEn: 'Deep contextual reasoning (Requires paid API key)',
   },
 ]
 
@@ -1079,7 +1096,7 @@ const Translator = () => {
   const [mounted, setMounted] = useState(false)
   
   const [aiProvider, setAiProvider] = useState<AIProvider>('gemini')
-  const [geminiModel, setGeminiModel] = useState('gemini-3.1-flash-lite')
+  const [geminiModel, setGeminiModel] = useState(DEFAULT_GEMINI_MODEL)
   const [groqModel, setGroqModel] = useState('openai/gpt-oss-120b')
   const [geminiApiKey, setGeminiApiKey] = useState('')
   const [groqApiKey, setGroqApiKey] = useState('')
@@ -1190,7 +1207,7 @@ const Translator = () => {
     animation: 'typing' as AnimationType,
     soundType: 'Typing_1' as SoundType,
     aiProvider: 'gemini' as AIProvider,
-    geminiModel: 'gemini-3.1-flash-lite',
+    geminiModel: DEFAULT_GEMINI_MODEL,
     groqModel: 'openai/gpt-oss-120b',
     geminiApiKey: '',
     groqApiKey: '',
@@ -1862,17 +1879,23 @@ const Translator = () => {
       setAiProvider(savedProvider)
     }
 
-    const geminiRecApplied = localStorage.getItem('me_translator_gemini_rec_v1')
+    const geminiRecApplied = localStorage.getItem('me_translator_gemini_rec_v3')
     const savedGeminiModel = localStorage.getItem('me_translator_gemini_model')
-    if (!geminiRecApplied && (!savedGeminiModel || savedGeminiModel === 'gemini-3.8-flash')) {
-      setGeminiModel('gemini-3.1-flash-lite')
-      localStorage.setItem('me_translator_gemini_model', 'gemini-3.1-flash-lite')
-      localStorage.setItem('me_translator_gemini_rec_v1', '1')
-    } else {
-      if (savedGeminiModel) setGeminiModel(savedGeminiModel)
-      if (!geminiRecApplied) {
-        localStorage.setItem('me_translator_gemini_rec_v1', '1')
+    if (isLegacyGeminiModelId(savedGeminiModel)) {
+      const migrated = normalizeGeminiModelId(savedGeminiModel)
+      setGeminiModel(migrated)
+      localStorage.setItem('me_translator_gemini_model', migrated)
+      localStorage.setItem('me_translator_gemini_rec_v3', '1')
+    } else if (!geminiRecApplied) {
+      if (savedGeminiModel === 'gemini-helium' || savedGeminiModel === 'gemini-4-hydrogen') {
+        setGeminiModel(DEFAULT_GEMINI_MODEL)
+        localStorage.setItem('me_translator_gemini_model', DEFAULT_GEMINI_MODEL)
+      } else if (savedGeminiModel) {
+        setGeminiModel(savedGeminiModel)
       }
+      localStorage.setItem('me_translator_gemini_rec_v3', '1')
+    } else if (savedGeminiModel) {
+      setGeminiModel(savedGeminiModel)
     }
 
     const savedGroqModel = localStorage.getItem('me_translator_groq_model')
@@ -2314,31 +2337,81 @@ const Translator = () => {
         return out ? { text: out } : { error: 'empty_response', rawDetails: 'Empty response from Groq', status: 502 }
       }
 
-      const geminiEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(activeModel || 'gemini-3.1-flash-lite')}:generateContent?key=${encodeURIComponent(trimmedKey)}`
-      const geminiRes = await fetch(geminiEndpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{
-              text: systemPrompt
-            }]
-          },
-          contents: [{
-            role: 'user',
-            parts: [{
-              text: userPrompt
-            }]
-          }]
-        })
-      })
-      const geminiData = await geminiRes.json().catch(() => ({}))
-      if (!geminiRes.ok) {
-        const msg = geminiData?.error?.message || `Gemini API error ${geminiRes.status}`
-        return { error: String(msg).toLowerCase(), rawDetails: String(msg), status: geminiRes.status }
+      const candidateModels = buildGeminiTranslationCandidates(activeModel)
+      let lastMsg = 'Gemini translation failed'
+      let lastStatus = 500
+
+      for (const candidateModel of candidateModels) {
+        const geminiEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidateModel)}:generateContent?key=${encodeURIComponent(trimmedKey)}`
+        const restThinking = resolveRestGeminiThinkingConfig(candidateModel)
+
+        const sendRestAttempt = async (includeThinking: boolean) => {
+          const controller = new AbortController()
+          const timer = setTimeout(() => controller.abort(), 15000)
+          try {
+            const payload: Record<string, any> = {
+              systemInstruction: {
+                parts: [{
+                  text: systemPrompt
+                }]
+              },
+              contents: [{
+                role: 'user',
+                parts: [{
+                  text: userPrompt
+                }]
+              }]
+            }
+            if (includeThinking && restThinking) {
+              payload.generationConfig = { thinkingConfig: restThinking }
+            }
+            const res = await fetch(geminiEndpoint, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+              signal: controller.signal,
+            })
+            const data = await res.json().catch(() => ({}))
+            return { res, data }
+          } finally {
+            clearTimeout(timer)
+          }
+        }
+
+        try {
+          let { res: geminiRes, data: geminiData } = await sendRestAttempt(true)
+          if (!geminiRes.ok) {
+            const firstMsg = String(geminiData?.error?.message || `Gemini API error ${geminiRes.status}`)
+            if (isThinkingConfigRejectedError(geminiRes.status, firstMsg)) {
+              const retry = await sendRestAttempt(false)
+              geminiRes = retry.res
+              geminiData = retry.data
+            }
+          }
+          if (!geminiRes.ok) {
+            const msg = String(geminiData?.error?.message || `Gemini API error ${geminiRes.status}`)
+            lastMsg = msg
+            lastStatus = geminiRes.status
+            if (!isRetryableGeminiModelError(geminiRes.status, msg)) {
+              return { error: msg.toLowerCase(), rawDetails: msg, status: geminiRes.status }
+            }
+            continue
+          }
+          const out = geminiData?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text || '').join('').trim()
+          if (out) {
+            return { text: out }
+          }
+          lastMsg = 'Empty response from Gemini'
+          lastStatus = 502
+        } catch (err: any) {
+          const msg = String(err?.name === 'AbortError' ? 'Gemini translation timed out' : err?.message || err || 'Network error')
+          lastMsg = msg
+          lastStatus = 504
+          continue
+        }
       }
-      const out = geminiData?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text || '').join('').trim()
-      return out ? { text: out } : { error: 'empty_response', rawDetails: 'Empty response from Gemini', status: 502 }
+
+      return { error: lastMsg.toLowerCase(), rawDetails: lastMsg, status: lastStatus }
     }
 
     const performTranslation = async (): Promise<{ text?: string; error?: string; rawDetails?: string; status?: number; code?: string }> => {
@@ -2431,7 +2504,12 @@ const Translator = () => {
         let errorMessage = ''
 
         if (isQuotaError) {
-          if (isUsingCustomKey) {
+          const isPaidModel = activeProvider === 'gemini' && PAID_ONLY_GEMINI_MODELS.has(activeModel)
+          if (isPaidModel) {
+            errorMessage = isEn
+              ? `⚠️ **Paid API Key Required (${activeModel})**\n\n${activeModel} requires a billing-enabled (paid) Google Gemini API Key. Please switch to **Gemini Helium** or **Gemini 3.5 Flash Lite** in Settings > API for free-tier usage.\n\n\`[Provider Error]: ${rawDetails}\``
+              : `⚠️ **Paid API Key လိုအပ်ပါသည် (${activeModel})**\n\n${activeModel} ကို အသုံးပြုရန် Billing ဖွင့်ထားသော Google Gemini API Key လိုအပ်ပါသည်။ Free Tier ဖြင့် အသုံးပြုရန် Settings > API တွင် **Gemini Helium** သို့မဟုတ် **Gemini 3.5 Flash Lite** သို့ ပြောင်းလဲရွေးချယ်ပေးပါ။\n\n\`[Provider Error Details]: ${rawDetails}\``
+          } else if (isUsingCustomKey) {
             errorMessage = isEn
               ? `⚠️ **Quota / Rate Limit Exceeded (${providerName})**\n\nYour custom ${providerName} API Key has reached its request or token limit.\n\n**What you can do:** Wait a few moments before retrying, or switch to another API Key or Model in Settings > API.\n\n\`[Provider Error]: ${rawDetails}\``
               : `⚠️ **API Quota / Rate Limit ပြည့်သွားပါပြီ (${providerName})**\n\nသင်ထည့်သွင်းထားသော ${providerName} API Key ၏ အသုံးပြုခွင့် (Limit) ပြည့်သွားပါပြီ။\n\n**ဖြေရှင်းနည်း:** ခဏစောင့်ဆိုင်းပြီး ပြန်လည်သုံးစွဲပါ (သို့မဟုတ်) Settings > API တွင် အခြား Key သို့မဟုတ် Model တစ်ခု ပြောင်းလဲအသုံးပြုပါ။\n\n\`[Provider Error Details]: ${rawDetails}\``
@@ -2446,8 +2524,8 @@ const Translator = () => {
             : `⚠️ **API Key မှားယွင်းနေပါသည် သို့မဟုတ် မရှိသေးပါ (${providerName})**\n\nသင်၏ ${providerName} API Key သည် မှားယွင်းနေခြင်း (သို့မဟုတ်) သက်တမ်းကုန်နေခြင်း ဖြစ်နိုင်ပါသည်။ Settings > API တွင် Key ကို ပြန်လည်စစ်ဆေး ထည့်သွင်းပေးပါ။\n\n\`[Provider Error Details]: ${rawDetails}\``
         } else if (isModelError) {
           errorMessage = isEn
-            ? `⚠️ **Model Unavailable or Decommissioned (${activeModel})**\n\nThis model is currently unavailable or unsupported on ${providerName}. Please select another model (e.g., OpenAI GPT-OSS 120B for Groq or Gemini 3.8 Flash) in Settings > API.\n\n\`[Provider Error]: ${rawDetails}\``
-            : `⚠️ **Model အသုံးပြု၍မရနိုင်ပါ (${activeModel})**\n\nရွေးချယ်ထားသော AI Model သည် လက်ရှိတွင် ပိတ်သိမ်းထားခြင်း သို့မဟုတ် ${providerName} တွင် အသုံးပြုမရခြင်း ဖြစ်နိုင်ပါသည်။ Settings > API တွင် အခြား Model (ဥပမာ- Groq အတွက် OpenAI GPT-OSS 120B) သို့ ပြောင်းလဲရွေးချယ်ပေးပါ။\n\n\`[Provider Error Details]: ${rawDetails}\``
+            ? `⚠️ **Model Unavailable or Decommissioned (${activeModel})**\n\nThis model is currently unavailable or unsupported on ${providerName}. Please select Gemini Helium (recommended) or OpenAI GPT-OSS 120B in Settings > API.\n\n\`[Provider Error]: ${rawDetails}\``
+            : `⚠️ **Model အသုံးပြု၍မရနိုင်ပါ (${activeModel})**\n\nရွေးချယ်ထားသော AI Model သည် လက်ရှိတွင် ပိတ်သိမ်းထားခြင်း သို့မဟုတ် ${providerName} တွင် အသုံးပြုမရခြင်း ဖြစ်နိုင်ပါသည်။ Settings > API တွင် Gemini Helium (အကြံပြု) သို့ ပြောင်းလဲရွေးချယ်ပေးပါ။\n\n\`[Provider Error Details]: ${rawDetails}\``
         } else if (isContextError) {
           errorMessage = isEn
             ? `⚠️ **Text Length Limit Exceeded (${providerName})**\n\nThe text you entered exceeds the maximum token limit for ${activeModel}. Please split your text into smaller parts and try again.\n\n\`[Provider Error]: ${rawDetails}\``
@@ -2923,7 +3001,7 @@ const Translator = () => {
         >
           <div className={cn(
             "max-w-3xl w-full min-w-0 mx-auto px-4 pb-6 sm:pb-8",
-            messages.length === 0 ? "min-h-full flex flex-col pt-12 sm:pt-8" : "pt-14 sm:pt-12"
+            messages.length === 0 ? "min-h-full flex flex-col pt-16 sm:pt-14" : "pt-[72px] sm:pt-[76px]"
           )}>
           {messages.length === 0 ? (
             <div className="my-auto flex flex-col items-center justify-center text-center space-y-5 py-2">
@@ -3203,17 +3281,17 @@ const Translator = () => {
               onKeyDown={handleKeyDown}
               placeholder={
                 appLang === 'en'
-                  ? `Type text (${CHAT_LANGUAGES.find(l => l.id === sourceLang)?.labelEn || sourceLang} → ${CHAT_LANGUAGES.find(l => l.id === targetLang)?.labelEn || targetLang})...`
-                  : `${CHAT_LANGUAGES.find(l => l.id === sourceLang)?.labelMy || sourceLang} မှ ${CHAT_LANGUAGES.find(l => l.id === targetLang)?.labelMy || targetLang} သို့ ဘာသာပြန်ရန် ရိုက်ထည့်ပါ...`
+                  ? `Translate (${CHAT_LANGUAGES.find(l => l.id === sourceLang)?.labelEn || sourceLang} → ${CHAT_LANGUAGES.find(l => l.id === targetLang)?.labelEn || targetLang})...`
+                  : `${CHAT_LANGUAGES.find(l => l.id === sourceLang)?.labelMy || sourceLang} → ${CHAT_LANGUAGES.find(l => l.id === targetLang)?.labelMy || targetLang} ရိုက်ထည့်ပါ...`
               }
               rows={1}
               className={cn(
-                "w-full border rounded-2xl py-3 sm:py-4 pl-4 pr-24 sm:pr-28 focus:outline-none transition-colors duration-300 resize-none min-h-[48px] sm:min-h-[56px] max-h-32 overflow-y-auto z-10 text-base",
+                "w-full border rounded-2xl py-3 sm:py-4 pl-4 pr-32 sm:pr-36 focus:outline-none transition-colors duration-300 resize-none min-h-[48px] sm:min-h-[56px] max-h-32 overflow-y-auto z-10 text-base leading-[1.6]",
                 currentTheme.input,
                 currentTheme.text,
                 currentTheme.border,
-                isCyber 
-                  ? "placeholder-[#00f2ff]/30 focus:ring-2 focus:ring-[#00f2ff]/50 shadow-[0_0_20px_rgba(0,242,255,0.15)]" 
+                isCyber
+                  ? "placeholder-[#00f2ff]/30 focus:ring-2 focus:ring-[#00f2ff]/50 shadow-[0_0_20px_rgba(0,242,255,0.15)]"
                   : (currentTheme.isDark ? "placeholder-gray-500 focus:ring-2 focus:ring-emerald-500/50" : "placeholder-gray-400 focus:ring-2 focus:ring-blue-500/30")
               )}
               style={{ height: 'auto' }}
