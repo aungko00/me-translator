@@ -1,10 +1,10 @@
-export const APP_VERSION = '1.1.23';
-export const ANDROID_VERSION_CODE = 133;
+export const APP_VERSION = '1.1.24';
+export const ANDROID_VERSION_CODE = 134;
 export const DEFAULT_GITHUB_REPO = 'aungko00/me-translator';
 
 export const RELEASE_HISTORY = [
   {
-    version: '1.1.23',
+    version: '1.1.24',
     titleEn: 'Popup Window Upgrade & Speed Improvements',
     titleMy: 'Popup Window အဆင့်မြှင့်တင်မှုနှင့် အမြန်နှုန်းပြင်ဆင်ချက်',
     notesEn: [
@@ -14,6 +14,17 @@ export const RELEASE_HISTORY = [
     notesMy: [
       'Popup window များကို စိတ်ကြိုက်ရွှေ့လို့ရအောင် အဆင့်မြှင့်တင်ထားပါသည်။',
       'စာသား output ထွက်နေတာ ကြာနေတဲ့ ပြဿနာကို စမ်းသပ်ပြုပြင်နေပါသည်။',
+    ],
+  },
+  {
+    version: '1.1.23',
+    titleEn: 'Bug Fixes',
+    titleMy: 'Bug ပြင်ဆင်ချက်',
+    notesEn: [
+      'Fixed minor bugs.',
+    ],
+    notesMy: [
+      'Bug အနည်းငယ် ပြင်ဆင်ထားပါသည်။',
     ],
   },
   {
